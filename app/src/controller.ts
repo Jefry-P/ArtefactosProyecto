@@ -3,6 +3,8 @@ import type {StoreApi} from 'zustand/vanilla';
 import {EventJournal} from './journal';
 import {BleTransport} from './transports/ble';
 import {MqttTransport,type MqttSettings} from './transports/mqtt';
+import {demoMode} from './features/demo/flag';
+import {SimulatedBle} from './features/demo/simulatedBle';
 import type {Channel,Transport,TransportSink} from './transports/types';
 import {makeNodeCommand,bleOnly,operationAvailable,eventPage,validateMessage,type NodeRequest,type NodeMessage,type NodeMetadata} from './protocol';
 type BleConnection=Transport & {connect():Promise<NodeMetadata>;readMetadata():Promise<NodeMetadata>;startPolling(refresh:()=>Promise<void>):void};
@@ -112,7 +114,8 @@ export class NodeController {
  }
  async disconnectAll(){await Promise.all([this.ble.disconnect(),this.mqtt.disconnect()]);this.store.getState().setError(null);}
 }
-export const controller=new NodeController(nodeStore,new EventJournal());
+// Demo builds (VITE_SENTINEL_DEMO=1) swap ONLY the BLE transport for an in-memory simulated node and use a separate journal.
+export const controller=new NodeController(nodeStore,new EventJournal(demoMode?`sentinel-journal-demo-${Date.now().toString(36)}`:undefined),demoMode?sink=>({ble:new SimulatedBle(sink),mqtt:new MqttTransport(sink)}):undefined);
 export const ble=controller.ble,mqtt=controller.mqtt;
 export const loadHistory=()=>controller.loadHistory();
 export const connectBle=()=>controller.connectBle();
