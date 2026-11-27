@@ -29,7 +29,7 @@ git branch --show-current          # debe decir: local/prueba-integral
 git log --oneline -6
 ```
 
-En tu copia, `firmwareSentinelNodeSentinelConfig.h` ya tiene `SENTINEL_MODULE_CEBO 1` y `SENTINEL_SERIAL_TEST_DISPLAY 1` (cambio solo local; `git status` lo muestra como modificado). Si tu circuito **tiene OLED**, puedes dejar la salida serie activa (el código también saldrá por serie) o ponerla a `0`.
+En esta rama, `firmwareSentinelNodeSentinelConfig.h` ya tiene `SENTINEL_MODULE_CEBO 1` y `SENTINEL_SERIAL_TEST_DISPLAY 1` (último commit local, `chore(local): activa Cebo…`); las demás ramas siguen con ambos en 0. Si tu circuito **tiene OLED**, puedes dejar la salida serie activa (el código también saldrá por serie) o ponerla a `0`.
 
 **Terminales.** Abre varias ventanas de PowerShell en la raíz del repositorio y no las cierres: **A** (broker), **B** (receptor del webhook), **C** (servicio de notificaciones), **D** (pruebas y órdenes) y **E** (escucha MQTT).
 
@@ -364,7 +364,7 @@ La recepción con la app cerrada y la apertura del incidente al tocar la notific
    Remove-Item notifications\state -Recurse -ErrorAction SilentlyContinue
    ```
 
-4. Para volver a tu trabajo normal, **primero** descarta los flags de prueba (si no, el cambio viajaría contigo a la otra rama): `git restore firmwareSentinelNodeSentinelConfig.h`. Después `git switch feat/sentinel-alertas-push-servidor` (o la rama que necesites). La rama `local/prueba-integral` es solo tuya; no la subas. Cuando ya no la quieras: `git branch -D local/prueba-integral`. La guía y los tres scripts de `notificationsscripts` quedan sin versionar en tu carpeta; bórralos si no los quieres.
+4. Para volver a tu trabajo normal: `git switch feat/sentinel-alertas-push-servidor` (o la rama que necesites). Los flags de prueba, esta guía y los tres scripts de `notificationsscripts` existen **solo en `local/prueba-integral`**: no viajan a otras ramas. Si quieres conservar la guía fuera de la rama, cópiala antes de cambiar. La rama es solo tuya; no la subas. Cuando ya no la quieras: `git branch -D local/prueba-integral`.
 
 ## 12. Resultados para entregar
 
