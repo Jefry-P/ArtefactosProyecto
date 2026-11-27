@@ -24,7 +24,9 @@
 #define SENTINEL_MODULE_SANITIZADOR 0
 #endif
 #ifndef SENTINEL_MODULE_CEBO
-#define SENTINEL_MODULE_CEBO 0
+// SOLO RAMA LOCAL local/prueba-integral: Cebo activado para la prueba integral.
+// En las ramas de entrega este valor sigue siendo 0 (lo decide P1). No subir.
+#define SENTINEL_MODULE_CEBO 1
 #endif
 #if (SENTINEL_MODULE_ESCUDO != 0 && SENTINEL_MODULE_ESCUDO != 1) || \
     (SENTINEL_MODULE_SANITIZADOR != 0 && SENTINEL_MODULE_SANITIZADOR != 1) || \
@@ -34,7 +36,9 @@
 
 // Temporary local display for P1 tests without OLED. Never enable in public logs.
 #ifndef SENTINEL_SERIAL_TEST_DISPLAY
-#define SENTINEL_SERIAL_TEST_DISPLAY 0
+// SOLO RAMA LOCAL local/prueba-integral: pruebas sin OLED (passkey por UART0).
+// Con OLED real vuelve a 0. No subir.
+#define SENTINEL_SERIAL_TEST_DISPLAY 1
 #endif
 #if SENTINEL_SERIAL_TEST_DISPLAY != 0 && SENTINEL_SERIAL_TEST_DISPLAY != 1
 #error Sentinel serial test display flag must be 0 or 1
