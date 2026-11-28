@@ -37,7 +37,8 @@ export class EventJournal {
   const stored=await request(tx.objectStore('events').index('node').getAll(event.device_id)) as EventMessage[];await done;
   return journalWasReinitialized(stored,event,currentBoot);
  }
- async append(event:EventMessage){
+ /** Resolves true when the event was new to this journal, false for a repeat. */
+ async append(event:EventMessage):Promise<boolean>{
   // Only validated, public event envelopes ever enter IndexedDB.
   event=decodeAnyMessage(JSON.stringify(event)) as EventMessage;
   eventIdentity(event);
@@ -48,6 +49,7 @@ export class EventJournal {
   records.sort((a,b)=>b.payload.journal_seq-a.payload.journal_seq);
   for(const old of records.slice(256))store.delete([old.device_id,old.message_id]);
   await done;
+  return !prior;
  }
  async confirmPage(deviceId:string,page:PageResult,afterCursor:number){
   const history=await this.read(deviceId);

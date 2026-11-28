@@ -17,6 +17,10 @@ export class NodeController {
  private resetObservers=new Set<(deviceId:string)=>void>();
  /** Called after the node's journal restarted and the previous history was archived (not deleted). */
  observeHistoryReset(listener:(deviceId:string)=>void){this.resetObservers.add(listener);return()=>{this.resetObservers.delete(listener);};}
+ private liveObservers=new Set<(m:NodeMessage)=>void>();
+ /** Events that are new to the journal and were not delivered by a recovery in progress. */
+ observeLiveEvents(listener:(m:NodeMessage)=>void){this.liveObservers.add(listener);return()=>{this.liveObservers.delete(listener);};}
+ private notifyLive(message:NodeMessage){for(const listener of this.liveObservers)try{listener(message);}catch{/* View observers must never interrupt production delivery. */}}
  private notify(message:NodeMessage,channel:Channel){for(const listener of this.observers)try{listener(message,channel);}catch{/* View observers must never interrupt production delivery. */}}
  private receiveQueue=Promise.resolve();private serial:Promise<unknown>=Promise.resolve();private sessionSeq=0;
  constructor(readonly store:StoreApi<NodeStore>,readonly journal:EventJournal,
@@ -46,7 +50,9 @@ export class NodeController {
     // The node restarted its journal (USB reinstall / erased flash): archive the old history, never reuse its cursor.
     const reset=await this.journal.reinitializedBy(message,state.metadata?.boot_id);
     if(reset)await this.journal.archiveAfterUsb(message.device_id);
-    await this.journal.append(message);await this.loadHistory();
+    // A page recovered with read_events replays older events as ordinary event messages: never alert on those.
+    const recovering=this.store.getState().commands.some(c=>c.operation==='read_events'&&['sending','pending','accepted'].includes(c.status));
+    const added=await this.journal.append(message);await this.loadHistory();
     if(reset){
      for(const listener of this.resetObservers)try{listener(message.device_id);}catch{/* View observers must never interrupt delivery. */}
      const boot=message.boot_id,id=message.device_id;
@@ -54,6 +60,7 @@ export class NodeController {
       if(current.deviceId===id&&current.metadata?.boot_id===boot&&Object.values(current.links).includes('connected'))
        void this.recover().catch(()=>this.store.getState().setError('Historial reiniciado; repite la recuperación por cursor.'));});
     }
+    if(added&&!recovering)this.notifyLive(message);
     this.notify(message,channel);return;
    }
    const pending=message.type==='ack'?matchingAck(state,message,retained):undefined;
