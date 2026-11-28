@@ -52,9 +52,15 @@ void Sanitizador::restore() {
 bool Sanitizador::start() {
   if (!context)
     return false;
+  if (worker_busy)
+    return false; // la auditoría anterior aún no ha liberado su tarea
   active = true;
   link = "disconnected";
   diagnostic = nullptr;
+  audit = Audit::Idle;
+  job_id[0] = 0;
+  cancel = false;
+  event_pending = false;
   // Se recupera la configuración, pero no se inicia STA, AP, NAT, DNS ni DoH:
   // la conexión la pide una orden explícita (configure_upstream o, en 1.3,
   // sanitizador.audit).
@@ -70,10 +76,12 @@ bool Sanitizador::request_sta(const UpstreamConfig &c) {
 }
 
 void Sanitizador::request_stop() {
-  // Todavía no hay tareas, sockets ni servicios propios que esperar. El
-  // supervisor libera STA después de que stopped() devuelva true. Cuando
-  // existan trabajos de auditoría (1.3), aquí se cancelan y stopped() seguirá
-  // en false hasta que terminen.
+  // Cancela la auditoría en curso. stopped() sigue en false hasta que la
+  // tarea worker termina su prueba actual (como mucho ~5 s) y suelta sus
+  // sockets; después el supervisor libera STA. Nunca se arranca AP aquí.
+  cancel = true;
+  audit = Audit::Idle;
+  event_pending = false;
   active = false;
   link = "disconnected";
   diagnostic = nullptr;
@@ -81,6 +89,10 @@ void Sanitizador::request_stop() {
 
 void Sanitizador::configure_upstream(const ModuleCommand &cmd,
                                      ModuleReply &reply) {
+  if (audit == Audit::WaitingLink || audit == Audit::Running) {
+    reply.error = "busy"; // no se cambia la red bajo una auditoría
+    return;
+  }
   UpstreamConfig next = {};
   // Límites del contrato: ssid 1–32 bytes, wifi_password 0–63 bytes.
   if (!copy_text(cJSON_GetObjectItemCaseSensitive(cmd.args, "ssid"),
@@ -115,6 +127,108 @@ void Sanitizador::configure_upstream(const ModuleCommand &cmd,
   // Resultado null: la app comprueba el subestado real con get_state.
 }
 
+// ---------------------------------------------------------------- auditoría
+void Sanitizador::start_audit(const ModuleCommand &cmd, ModuleReply &reply) {
+  if (audit == Audit::WaitingLink || audit == Audit::Running || worker_busy) {
+    reply.error = "busy";
+    return;
+  }
+  AuditTargets next;
+  if (!parse_audit_targets(cmd.args, next) || !cmd.command_id ||
+      strnlen(cmd.command_id, sizeof(job_id)) >= sizeof(job_id)) {
+    reply.error = "invalid_args";
+    return;
+  }
+  if (!has_upstream) {
+    reply.error = "upstream_unavailable"; // primero configure_upstream
+    return;
+  }
+  // Conexión para auditar: STA sí, AP/NAT/DNS/DoH no.
+  if (strcmp(link, "connected") && strcmp(link, "connecting") &&
+      !request_sta(upstream)) {
+    reply.error = "resource_error";
+    return;
+  }
+  targets = next;
+  snprintf(job_id, sizeof(job_id), "%s", cmd.command_id);
+  cancel = false;
+  audit = Audit::WaitingLink;
+  link_deadline = context->now_ms() + AuditConnectTimeoutMs;
+  if (!strcmp(link, "connected") && !launch_worker()) {
+    audit = Audit::Error;
+    reply.error = "resource_error";
+    return;
+  }
+  // applied = trabajo iniciado; el núcleo devuelve {kind:"job",job_id}.
+  reply.job = true;
+}
+
+bool Sanitizador::launch_worker() {
+  probes = {};
+  probes.targets = targets;
+  worker_done = false;
+  worker_busy = true;
+  if (!spawn_audit_task(worker, this)) {
+    worker_busy = false;
+    return false;
+  }
+  audit = Audit::Running;
+  return true;
+}
+
+void Sanitizador::worker(void *arg) {
+  auto self = static_cast<Sanitizador *>(arg);
+  run_audit_probes(self->probes, self->cancel);
+  self->worker_done = true;
+  self->worker_busy = false; // último acceso de la tarea al módulo
+}
+
+void Sanitizador::finish_audit(const AuditResult &r) {
+  last = r;
+  has_last = true;
+  audit = Audit::Complete;
+  event_pending = true;
+}
+
+void Sanitizador::tick_audit(uint64_t now) {
+  if (audit == Audit::WaitingLink) {
+    if (!strcmp(link, "connected")) {
+      if (!launch_worker())
+        audit = Audit::Error;
+    } else if (now >= link_deadline) {
+      finish_audit(no_upstream_result(job_id, now));
+    }
+  } else if (audit == Audit::Running && worker_done) {
+    AuditResult r;
+    snprintf(r.job_id, sizeof(r.job_id), "%s", job_id);
+    r.dns = classify_dns(probes.dns);
+    r.https = classify_https(probes.https);
+    r.portal = classify_portal(probes.portal);
+    r.connectivity = summarize_connectivity(r.dns, r.https, r.portal);
+    r.completed_uptime_ms = now;
+    finish_audit(r);
+  }
+}
+
+void Sanitizador::audit_result(const ModuleCommand &cmd, ModuleReply &reply) {
+  auto id = cJSON_GetObjectItemCaseSensitive(cmd.args, "job_id");
+  if (!cJSON_IsString(id) || !id->valuestring) {
+    reply.error = "invalid_args";
+    return;
+  }
+  auto body = cJSON_CreateObject();
+  cJSON_AddStringToObject(body, "kind", "sanitizador.audit");
+  // Solo se retiene la última auditoría. null = en curso o no retenida; el
+  // estado (audit_status/audit_job_id) distingue ambos casos.
+  if (has_last && audit == Audit::Complete && !strcmp(last.job_id, id->valuestring))
+    cJSON_AddItemToObject(body, "audit", audit_result_json(last));
+  else
+    cJSON_AddNullToObject(body, "audit");
+  if (!cJSON_PrintPreallocated(body, reply.result, sizeof(reply.result), false))
+    reply.error = "resource_error";
+  cJSON_Delete(body);
+}
+
 void Sanitizador::handle(const ModuleCommand &cmd, ModuleReply &reply) {
   if (!active) {
     reply.error = "invalid_state";
@@ -124,9 +238,13 @@ void Sanitizador::handle(const ModuleCommand &cmd, ModuleReply &reply) {
   // llega aquí con estas operaciones.
   if (!strcmp(cmd.operation, "sanitizador.configure_upstream"))
     configure_upstream(cmd, reply);
+  else if (!strcmp(cmd.operation, "sanitizador.audit"))
+    start_audit(cmd, reply);
+  else if (!strcmp(cmd.operation, "sanitizador.audit_result"))
+    audit_result(cmd, reply);
   else
-    // audit/audit_result (1.3–1.4), configure_ap, gateway_*, clients,
-    // configure_doh y rules.* llegan en sus encargos.
+    // configure_ap, gateway_*, clients, configure_doh y rules.* llegan en
+    // sus encargos.
     reply.error = "not_implemented";
 }
 
@@ -150,7 +268,18 @@ void Sanitizador::radio_event(const RadioEvent &event) {
   }
 }
 
-void Sanitizador::flush_event() {
+void Sanitizador::flush_events() {
+  if (event_pending) {
+    auto details = audit_result_json(last);
+    char text[ModuleJsonBytes + 1];
+    bool printed = details && cJSON_PrintPreallocated(details, text,
+                                                      sizeof(text), false);
+    cJSON_Delete(details);
+    // Si la cola común está llena se reintenta en el siguiente tick.
+    if (!printed ||
+        context->emit_event("sanitizador.audit", audit_severity(last), text))
+      event_pending = false;
+  }
   if (!diagnostic)
     return;
   char details[96];
@@ -168,7 +297,8 @@ void Sanitizador::tick(uint64_t) {
   for (size_t i = 0; i < RadioQueueSize && context->resources().poll(event);
        ++i)
     radio_event(event);
-  flush_event();
+  tick_audit(context->now_ms());
+  flush_events();
 }
 
 void Sanitizador::snapshot(ModuleSnapshot &out) const {
@@ -177,8 +307,16 @@ void Sanitizador::snapshot(ModuleSnapshot &out) const {
   auto j = cJSON_CreateObject();
   cJSON_AddStringToObject(j, "kind", "sanitizador");
   cJSON_AddStringToObject(j, "upstream", link);
-  cJSON_AddStringToObject(j, "audit_status", "idle");
-  cJSON_AddNullToObject(j, "audit_job_id");
+  const char *status = audit == Audit::WaitingLink || audit == Audit::Running
+                           ? "running"
+                       : audit == Audit::Complete ? "complete"
+                       : audit == Audit::Error    ? "error"
+                                                  : "idle";
+  cJSON_AddStringToObject(j, "audit_status", status);
+  if (job_id[0])
+    cJSON_AddStringToObject(j, "audit_job_id", job_id);
+  else
+    cJSON_AddNullToObject(j, "audit_job_id");
   cJSON_AddStringToObject(j, "gateway_status", "stopped");
   for (const char *name : {"ap", "dhcp", "nat", "dns", "doh"}) {
     auto s = cJSON_AddObjectToObject(j, name);

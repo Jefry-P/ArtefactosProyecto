@@ -135,7 +135,9 @@ int main(int argc, char **argv) {
   m.tick(1000);
   CHECK(!strcmp(upstream_of(m), "connecting"));
 
-  CHECK(is(command(m, "sanitizador.audit", "{}").error, "not_implemented"));
+  CHECK(is(command(m, "sanitizador.audit", "{}").error, "invalid_args"));
+  CHECK(is(command(m, "sanitizador.gateway_start", "{}").error,
+           "not_implemented"));
 
   // ---- 1.2: persistencia ----
   // Commit antes de confirmar: la red aceptada ya está en NVS.
