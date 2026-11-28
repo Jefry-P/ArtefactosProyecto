@@ -5,7 +5,11 @@
 // resultado al servidor DNS. En host se enlaza un stub.
 #include "doh.hpp"
 namespace sentinel::sanitizador {
-constexpr unsigned DohWorkers = 2; // máximo de trabajos TLS simultáneos
+// Un trabajador TLS (el diseño admite hasta 2). En placa, con AP+STA+NAT y
+// BLE, dos sesiones a la vez agotaban la RAM interna DMA que usa el AES de
+// mbedTLS ("esp-aes: Failed to allocate memory"). Con conexión persistente
+// una basta para el DNS de los clientes.
+constexpr unsigned DohWorkers = 1;
 bool doh_transport_start(DohCore &); // true si arrancó al menos un trabajador
 void doh_transport_stop();           // pide parada; cierran su conexión TLS
 bool doh_transport_stopped();        // todos terminados y liberados

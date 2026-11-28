@@ -9,6 +9,9 @@
 #include "include/upstream_store.hpp"
 #include <cstdio>
 #if SENTINEL_SANITIZADOR_SELFTEST
+#if defined(ESP_PLATFORM)
+#include "esp_heap_caps.h"
+#endif
 #include <sys/time.h>
 #include <ctime>
 #endif
@@ -594,6 +597,14 @@ void Sanitizador::selftest_tick() {
       ModuleSnapshot snap;
       snapshot(snap);
       std::printf("[SANITIZADOR SELFTEST] estado %s\n", snap.state);
+#if defined(ESP_PLATFORM)
+      std::printf("[SANITIZADOR SELFTEST] memoria interna libre=%u mayor=%u "
+                  "psram=%u\n",
+                  unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                  unsigned(heap_caps_get_largest_free_block(
+                      MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)),
+                  unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
+#endif
       cJSON_AddNullToObject(args, "after");
       cJSON_AddNumberToObject(args, "limit", 4);
       handle({"sanitizador.clients", args, "selftest-clients"}, reply);

@@ -32,7 +32,7 @@ cliente ─DNS─► ESP32 (reglas → caché → DoH) ─HTTPS/TLS─► resolv
 
 | Límite | Valor |
 | --- | --- |
-| Trabajos TLS simultáneos | 2 tareas (pila de 10 KB en PSRAM) |
+| Trabajos TLS simultáneos | 1 tarea (pila de 10 KB en PSRAM). El diseño admite 2, pero en placa dos sesiones agotaban la RAM interna DMA que usa el AES de mbedTLS |
 | Cola | 4 consultas de clientes + 1 sondeo |
 | Timeout por operación HTTP | 5 s (el motor DNS vence la consulta a los 6 s) |
 | Respuesta | HTTP 200, `Content-Type: application/dns-message`, ≤ 4096 bytes, ID 0 y la misma pregunta |
