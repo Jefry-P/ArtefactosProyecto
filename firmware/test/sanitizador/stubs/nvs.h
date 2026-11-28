@@ -16,4 +16,6 @@ void reset();
 extern bool fail_commit, fail_open;
 void corrupt();
 bool contains(const char *bytes, size_t n);
+extern size_t budget; // bytes totales; 0 = sin límite
+size_t used();
 } // namespace fake_nvs
