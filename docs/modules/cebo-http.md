@@ -76,7 +76,7 @@ La salida está limitada: si el núcleo no acepta un evento, se conserva y se re
 
 ## Activar y compilar
 
-Mientras no haya validación física, cada integrante que pruebe Cebo activa el módulo en su copia local, igual que el display serie de pruebas: en `firmware\SentinelNode\SentinelConfig.h`, cambia solo `#define SENTINEL_MODULE_CEBO 0` a `1`. No lo incluyas en el PR. Después compila el sketch con **Verificar** y la [configuración oficial del firmware](../firmware.md).
+El firmware incluye Cebo por defecto. Compila el sketch con **Verificar** y la [configuración oficial del firmware](../firmware.md). Para usar Cebo, configura la conectividad y selecciona el modo desde la app.
 
 Pruebas de host (solo un compilador C++17, sin cJSON ni OpenSSL):
 
