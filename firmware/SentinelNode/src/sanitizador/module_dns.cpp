@@ -11,6 +11,7 @@ Sanitizador::~Sanitizador() {
   dns_server_stop();
   psram_delete(dns);
   psram_delete(rules);
+  psram_delete(doh);
 }
 
 void Sanitizador::start_dns() {

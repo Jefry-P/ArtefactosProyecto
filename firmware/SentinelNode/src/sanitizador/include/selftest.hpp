@@ -14,6 +14,8 @@
 // encender la pasarela 192.168.50.1/24 tras las auditorías.
 // Opcional (encargo C): SELFTEST_BLOCK_DOMAIN, dominio que se bloquea (con
 // subdominios) al configurar el AP; desde el cliente debe dar NXDOMAIN.
+// Opcional (encargo D): SELFTEST_DOH_ENDPOINT ("https://.../dns-query") y
+// SELFTEST_DOH_CA (PEM de la CA raíz, <= 1536 bytes) para configure_doh.
 #ifndef SENTINEL_SANITIZADOR_SELFTEST
 #define SENTINEL_SANITIZADOR_SELFTEST 0
 #endif

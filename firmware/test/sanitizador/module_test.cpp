@@ -142,7 +142,7 @@ int main(int argc, char **argv) {
   CHECK(is(command(m, "sanitizador.rules.list", "{}").error,
            "invalid_args")); // encargo C: exige {after,limit}
   CHECK(is(command(m, "sanitizador.configure_doh", "{}").error,
-           "not_implemented")); // encargo D
+           "invalid_args")); // encargo D: exige endpoint y CA
 
   // ---- 1.2: persistencia ----
   // Commit antes de confirmar: la red aceptada ya está en NVS.

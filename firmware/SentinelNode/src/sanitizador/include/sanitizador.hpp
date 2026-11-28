@@ -7,10 +7,14 @@
 // clientes con RSSI y contadores.
 // Encargo C — sentinel-sanitizador-dns: DNS local en la IP del AP con reglas
 // persistentes, caché TTL y contadores. Sin resolvedor cifrado responde
-// SERVFAIL: nunca reenvía DNS plano. DoH llega en el encargo D.
+// SERVFAIL: nunca reenvía DNS plano.
+// Encargo D — sentinel-sanitizador-doh: resolución cifrada RFC 8484 con la CA
+// configurada, fallo cerrado y reintentos 1–30 s. La pasarela solo se
+// anuncia "running" (protegida) con upstream, AP/NAT, DNS y DoH operativos.
 #include "../../sentinel_api/include/module_api.hpp"
 #include "audit.hpp"
 #include "dns_engine.hpp"
+#include "doh.hpp"
 #include "gateway.hpp"
 #include "selftest.hpp"
 #include <atomic>
@@ -69,6 +73,15 @@ class Sanitizador final : public Module {
   void rules_remove(const ModuleCommand &, ModuleReply &);
   void rules_list(const ModuleCommand &, ModuleReply &);
   void flush_dns_events();
+  // ---- DoH (encargo D) ----
+  DohCore *doh = nullptr; // PSRAM; compartido con los trabajadores TLS
+  bool doh_started = false;
+  void configure_doh(const ModuleCommand &, ModuleReply &);
+  void start_doh();
+  void stop_doh();
+  void tick_doh(uint64_t now);
+  const char *doh_status() const;
+  bool dns_running() const;
 #if SENTINEL_SANITIZADOR_SELFTEST
   int selftest_step = 0; // 0 configurar, 1 audit OK, 2 audit BAD, 3 fin
   void selftest_tick();
