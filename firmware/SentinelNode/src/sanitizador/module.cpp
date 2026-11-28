@@ -360,8 +360,11 @@ void Sanitizador::snapshot(ModuleSnapshot &out) const {
   if (!j || !cJSON_PrintPreallocated(j, out.state, sizeof(out.state), false))
     out.state[0] = 0;
   cJSON_Delete(j);
-  // Ninguna capacidad real todavía: la pasarela protegida llega con DoH.
+  // El módulo Sanitizador es real (auditoría). La pasarela aún responde
+  // not_implemented y su estado/servicios siguen "unavailable": la capacidad
+  // no anuncia protección, solo que el modo y sus órdenes están disponibles.
   out.capabilities = {};
+  out.capabilities.sanitizador = true;
   out.target_selected = false;
 }
 

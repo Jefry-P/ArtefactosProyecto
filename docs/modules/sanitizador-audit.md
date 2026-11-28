@@ -36,7 +36,8 @@ Timeout por prueba: 5 s. Espera de conexión STA antes de auditar: 15 s.
 | HTTPS | Cadena, nombre o fecha inválidos | failed | tls_invalid |
 | HTTPS | Timeout o conexión rechazada | failed | https_timeout |
 | HTTPS | Reloj sin hora válida (< 2025-01-01) | inconclusive | not_run |
-| Portal | 204, o 2xx sin cuerpo | ok | *ver contrato pendiente* |
+| HTTPS/Portal | Sin memoria para preparar TLS (`-0x7F00`) | inconclusive | not_run (+ `system.status` resource_error) |
+| Portal | 204, o 2xx sin cuerpo | ok | portal_clear |
 | Portal | 3xx (redirección no seguida) | warning | portal_redirect |
 | Portal | Otra respuesta o cuerpo inesperado | warning | portal_content_mismatch |
 | Portal | URL HTTPS con TLS inválido | warning | tls_invalid |
@@ -52,8 +53,18 @@ Timeout por prueba: 5 s. Espera de conexión STA antes de auditar: 15 s.
 - La verificación TLS nunca se desactiva. Sin hora válida HTTPS queda `inconclusive`.
 - Salir del modo cancela la auditoría: la prueba en curso termina (máx. ~5 s), no se publica resultado y STA se libera después.
 
-## Pendientes para P1 (contrato/núcleo)
+## Memoria TLS
 
-1. `V2AuditEvidence` no tiene un código para "portal ausente / respuesta esperada". Provisionalmente un portal correcto se informa `status:"ok"` con `evidence:["not_run"]`. Propuesta: añadir `portal_clear`.
-2. Confirmar que `set_time` por BLE ajusta el reloj del sistema (`settimeofday`). Si no, HTTPS siempre saldrá `inconclusive`.
-3. Confirmar si `capabilities.sanitizador=false` impide `set_mode` a Sanitizador.
+El SDK precompilado del core 3.3.12 reserva la memoria de mbedTLS en RAM interna. Con BLE y supervisor activos la placa midió `internal_free=43856` e `internal_largest=31732`, y `mbedtls_ssl_setup` devolvió `-0x7F00`. El núcleo (`src/sentinel/tls_memory.cpp`) redirige desde después del arranque BLE las reservas de mbedTLS a PSRAM, con RAM interna de respaldo. La verificación de certificados no cambia. Prueba en placa: **PENDIENTE**.
+
+## Capacidad publicada
+
+El módulo publica `capabilities.sanitizador=true`: el modo y sus órdenes están disponibles (la app habilita el modo y `sanitizador.*`). No anuncia protección: `gateway_status` sigue `stopped`, los servicios `unavailable` y `gateway_*` responde `not_implemented` hasta el encargo B.
+
+## Reloj
+
+`set_time` por BLE ajusta el reloj del sistema (`settimeofday`). Tras un reinicio no hay hora válida hasta un nuevo `set_time`; HTTPS queda `inconclusive` mientras tanto. La app debería enviar `set_time` antes de auditar.
+
+## Revisión pendiente de P1
+
+Cambios fuera de la carpeta de P2 incluidos en esta rama para revisión del dueño: evidencia `portal_clear` (generador del contrato, schema, tipos y `v2_validator.h` regenerados) y `tls_memory.cpp` con su llamada en `runtime.cpp`.

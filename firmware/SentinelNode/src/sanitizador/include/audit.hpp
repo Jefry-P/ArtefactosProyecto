@@ -30,8 +30,9 @@ enum Evidence : uint16_t {
   PortalRedirect = 1u << 6,
   PortalContentMismatch = 1u << 7,
   PortalUnreachable = 1u << 8,
-  NoUpstream = 1u << 9,
-  NotRun = 1u << 10,
+  PortalClear = 1u << 9,
+  NoUpstream = 1u << 10,
+  NotRun = 1u << 11,
 };
 enum class CheckStatus { Ok, Warning, Failed, Inconclusive };
 struct AuditCheck {

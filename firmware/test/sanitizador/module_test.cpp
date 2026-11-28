@@ -125,7 +125,8 @@ int main(int argc, char **argv) {
   ModuleSnapshot s;
   m.snapshot(s);
   CHECK(!std::strstr(s.state, "example-only")); // sin secretos en estado
-  CHECK(!s.capabilities.sanitizador);
+  CHECK(s.capabilities.sanitizador); // modo y órdenes disponibles
+  CHECK(std::strstr(s.state, "\"gateway_status\":\"stopped\"")); // sin protección anunciada
 
   ctx.radio.push(RadioEvent::Kind::Connected);
   ctx.radio.push(RadioEvent::Kind::GotIp);

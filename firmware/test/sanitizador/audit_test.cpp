@@ -156,7 +156,8 @@ int main(int argc, char **argv) {
            NotRun, false));
 
   // ------------------------------------------------ clasificación portal
-  CHECK(classify_portal(http(K::Response, 204)).status == CheckStatus::Ok);
+  CHECK(is(classify_portal(http(K::Response, 204)), CheckStatus::Ok,
+           PortalClear, true));
   CHECK(classify_portal(http(K::Response, 200, 40, 0)).status ==
         CheckStatus::Ok);
   CHECK(is(classify_portal(http(K::Response, 302)), CheckStatus::Warning,

@@ -8,15 +8,11 @@ constexpr const char *EvidenceNames[] = {
     "dns_answer",     "dns_timeout",        "dns_mismatch",
     "https_valid",    "tls_invalid",        "https_timeout",
     "portal_redirect", "portal_content_mismatch", "portal_unreachable",
-    "no_upstream",    "not_run"};
+    "portal_clear",   "no_upstream",        "not_run"};
 constexpr const char *StatusNames[] = {"ok", "warning", "failed",
                                        "inconclusive"};
 
-// PENDIENTE DE CONTRATO: V2AuditEvidence no tiene un código para "portal
-// ausente / respuesta esperada". Hasta que P1 lo añada, un portal correcto se
-// informa con status "ok" y esta evidencia provisional. Ver
-// docs/modules/sanitizador-audit.md.
-constexpr uint16_t PortalClearEvidence = NotRun;
+
 
 bool copy_bounded(const cJSON *item, char *out, size_t capacity) {
   if (!cJSON_IsString(item) || !item->valuestring)
@@ -134,7 +130,7 @@ AuditCheck classify_portal(const HttpOutcome &o) {
     return check(CheckStatus::Inconclusive, PortalUnreachable, -1);
   // Respuesta esperada del destino del equipo: 204 sin cuerpo (o 2xx vacío).
   if (o.status == 204 || (o.status >= 200 && o.status < 300 && !o.body_bytes))
-    return check(CheckStatus::Ok, PortalClearEvidence, o.elapsed_ms);
+    return check(CheckStatus::Ok, PortalClear, o.elapsed_ms);
   if (o.status >= 300 && o.status < 400)
     return check(CheckStatus::Warning, PortalRedirect, o.elapsed_ms);
   return check(CheckStatus::Warning, PortalContentMismatch, o.elapsed_ms);
