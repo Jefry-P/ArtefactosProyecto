@@ -10,6 +10,8 @@
 //   SELFTEST_EPOCH                     hora UTC aproximada (segundos)
 //   SELFTEST_DNS, SELFTEST_PORTAL      destinos de la auditoría
 //   SELFTEST_HTTPS_OK, SELFTEST_HTTPS_BAD  un HTTPS válido y uno inválido
+// Opcional (encargo B): SELFTEST_AP_SSID y SELFTEST_AP_PASSWORD (8–63) para
+// encender la pasarela 192.168.50.1/24 tras las auditorías.
 #ifndef SENTINEL_SANITIZADOR_SELFTEST
 #define SENTINEL_SANITIZADOR_SELFTEST 0
 #endif

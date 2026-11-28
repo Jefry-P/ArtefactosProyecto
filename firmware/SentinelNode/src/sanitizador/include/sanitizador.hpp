@@ -3,10 +3,12 @@
 // 1.1: módulo con los siete hooks y petición STA al gestor del núcleo.
 // 1.2: red de salida persistida en NVS oficial, restaurada sin conectar.
 // 1.3: auditoría DNS/HTTPS/portal asíncrona con timeout y cancelación.
-// Pasarela/NAT, DNS local y DoH llegan en sus encargos; mientras tanto el
-// estado los anuncia como no disponibles.
+// Encargo B — sentinel-sanitizador-pasarela: AP autenticado, DHCP, NAT IPv4,
+// clientes con RSSI y contadores. DNS local y DoH llegan en sus encargos;
+// mientras tanto el estado los anuncia como no disponibles.
 #include "../../sentinel_api/include/module_api.hpp"
 #include "audit.hpp"
+#include "gateway.hpp"
 #include "selftest.hpp"
 #include <atomic>
 namespace sentinel::sanitizador {
@@ -18,7 +20,11 @@ class Sanitizador final : public Module {
   bool has_upstream = false;
   const char *link = "disconnected"; // V2LinkState
   // system.status pendiente de publicar (p. ej. error de lectura NVS).
-  const char *diagnostic = nullptr;
+  const char *diagnostic = nullptr, *diagnostic_resource = "system";
+  void report(const char *code, const char *resource) {
+    diagnostic = code;
+    diagnostic_resource = resource;
+  }
 
   // ---- Auditoría ----
   enum class Audit { Idle, WaitingLink, Running, Complete, Error };
@@ -30,6 +36,25 @@ class Sanitizador final : public Module {
   std::atomic<bool> cancel{false}, worker_busy{false}, worker_done{false};
   AuditResult last;              // último resultado retenido
   bool has_last = false, event_pending = false;
+  // ---- Pasarela (encargo B) ----
+  enum class Gateway { Stopped, Starting, Running, Degraded, Error };
+  Gateway gateway = Gateway::Stopped;
+  ApConfig ap = {};
+  bool has_ap = false, nat_on = false;
+  uint32_t sta_ip = 0, sta_mask = 0; // subred upstream observada (GotIp)
+  ClientTable clients;               // transitorio: nunca se persiste
+  uint64_t next_refresh = 0, next_metrics = 0;
+  bool gateway_active() const {
+    return gateway == Gateway::Starting || gateway == Gateway::Running ||
+           gateway == Gateway::Degraded;
+  }
+  bool conflicts_with_upstream(const ApConfig &) const;
+  void configure_ap(const ModuleCommand &, ModuleReply &);
+  void gateway_start(ModuleReply &);
+  void gateway_stop(ModuleReply &);
+  void list_clients(const ModuleCommand &, ModuleReply &);
+  void tick_gateway(uint64_t now);
+  void close_gateway();
 #if SENTINEL_SANITIZADOR_SELFTEST
   int selftest_step = 0; // 0 configurar, 1 audit OK, 2 audit BAD, 3 fin
   void selftest_tick();

@@ -1,74 +1,85 @@
-// NVS falso: un único blob con escritura en dos fases (set + commit).
+// NVS falso: un blob por espacio de nombres, con escritura en dos fases
+// (set + commit) y fallos inyectables.
 #include "stubs/nvs.h"
 #include <cstring>
+#include <map>
+#include <string>
 #include <vector>
 namespace {
-std::vector<unsigned char> committed, staged;
-bool exists = false, staged_exists = false, staged_dirty = false;
+struct Slot {
+  std::vector<unsigned char> data;
+  bool exists = false;
+};
+std::map<std::string, Slot> committed;
+// Una sola transacción abierta a la vez basta para estas pruebas.
+std::string open_ns;
+Slot staged;
+bool staged_dirty = false;
 } // namespace
 namespace fake_nvs {
 bool fail_commit = false, fail_open = false;
 void reset() {
   committed.clear();
-  exists = staged_dirty = false;
+  staged_dirty = false;
   fail_commit = fail_open = false;
 }
-void corrupt() {
-  if (exists && !committed.empty())
-    committed[0] ^= 0xff;
+void corrupt() { // corrompe todos los blobs guardados
+  for (auto &[ns, slot] : committed)
+    if (slot.exists && !slot.data.empty())
+      slot.data[0] ^= 0xff;
 }
 bool contains(const char *bytes, size_t n) {
-  if (!exists || committed.size() < n)
-    return false;
-  for (size_t i = 0; i + n <= committed.size(); ++i)
-    if (!memcmp(&committed[i], bytes, n))
-      return true;
+  for (auto &[ns, slot] : committed)
+    for (size_t i = 0; slot.exists && i + n <= slot.data.size(); ++i)
+      if (!memcmp(&slot.data[i], bytes, n))
+        return true;
   return false;
 }
 } // namespace fake_nvs
-esp_err_t nvs_open(const char *, int mode, nvs_handle_t *h) {
+esp_err_t nvs_open(const char *ns, int mode, nvs_handle_t *h) {
   if (fake_nvs::fail_open)
     return ESP_FAIL;
+  auto it = committed.find(ns);
+  bool exists = it != committed.end() && it->second.exists;
   if (mode == NVS_READONLY && !exists)
     return ESP_ERR_NVS_NOT_FOUND;
-  *h = 1;
-  staged = committed;
-  staged_exists = exists;
+  open_ns = ns;
+  staged = exists ? it->second : Slot{};
   staged_dirty = false;
+  *h = 1;
   return ESP_OK;
 }
 void nvs_close(nvs_handle_t) { staged_dirty = false; } // descarta lo no confirmado
 esp_err_t nvs_get_blob(nvs_handle_t, const char *, void *out, size_t *n) {
-  if (!exists)
+  auto it = committed.find(open_ns);
+  if (it == committed.end() || !it->second.exists)
     return ESP_ERR_NVS_NOT_FOUND;
+  auto &data = it->second.data;
   if (out) {
-    if (*n < committed.size())
+    if (*n < data.size())
       return ESP_FAIL;
-    memcpy(out, committed.data(), committed.size());
+    memcpy(out, data.data(), data.size());
   }
-  *n = committed.size();
+  *n = data.size();
   return ESP_OK;
 }
 esp_err_t nvs_set_blob(nvs_handle_t, const char *, const void *p, size_t n) {
   auto b = static_cast<const unsigned char *>(p);
-  staged.assign(b, b + n);
-  staged_exists = staged_dirty = true;
+  staged.data.assign(b, b + n);
+  staged.exists = staged_dirty = true;
   return ESP_OK;
 }
 esp_err_t nvs_erase_key(nvs_handle_t, const char *) {
-  if (!staged_exists)
+  if (!staged.exists)
     return ESP_ERR_NVS_NOT_FOUND;
-  staged.clear();
-  staged_exists = false;
+  staged = Slot{};
   staged_dirty = true;
   return ESP_OK;
 }
 esp_err_t nvs_commit(nvs_handle_t) {
   if (fake_nvs::fail_commit)
     return ESP_FAIL;
-  if (staged_dirty) {
-    committed = staged;
-    exists = staged_exists;
-  }
+  if (staged_dirty)
+    committed[open_ns] = staged;
   return ESP_OK;
 }
