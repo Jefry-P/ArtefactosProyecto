@@ -1,5 +1,6 @@
 import {decodeAnyMessage,eventIdentity,type PageResult} from '@sentinel/contracts';
 import type {NodeEvent as EventMessage} from './protocol';
+import {journalWasReinitialized} from './journalReset';
 export type JournalSnapshot={events:EventMessage[];cursor:number;gap:PageResult|null};
 export type ArchivedHistory=JournalSnapshot&{id:string;device_id:string;archived_at:string};
 const request=<T>(r:IDBRequest<T>)=>new Promise<T>((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(new Error('No se pudo leer el historial local.'));});
@@ -28,6 +29,13 @@ export class EventJournal {
   if(events.length||meta)tx.objectStore('archives').put({id:crypto.randomUUID(),device_id:deviceId,archived_at:new Date().toISOString(),events,cursor:meta?.cursor??0,gap:meta?.gap??null});
   for(const event of events)eventsStore.delete([deviceId,event.message_id]);
   cursors.delete(deviceId);await done;
+ }
+ // True when this current-boot event proves the node journal restarted (see journalReset.ts). Read-only.
+ async reinitializedBy(event:EventMessage,currentBoot:string|null|undefined):Promise<boolean>{
+  if(!currentBoot||event.boot_id!==currentBoot)return false;
+  const db=await this.open(),tx=db.transaction('events','readonly'),done=completed(tx);
+  const stored=await request(tx.objectStore('events').index('node').getAll(event.device_id)) as EventMessage[];await done;
+  return journalWasReinitialized(stored,event,currentBoot);
  }
  async append(event:EventMessage){
   // Only validated, public event envelopes ever enter IndexedDB.

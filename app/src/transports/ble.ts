@@ -2,6 +2,7 @@ import {Capacitor} from '@capacitor/core';
 import {BleClient} from '@capacitor-community/bluetooth-le';
 import {BLE_UUIDS,BleAssembler,decodeAnyMessage,decodeAnyMetadata,encodeAnyMessage,fragmentMessage,type AnyMessage,type AnyMetadata} from '@sentinel/contracts';
 import type {Transport,TransportSink} from './types';
+import {isOrphanFragment,dropReason} from './fragments';
 const bytes=(v:DataView)=>new Uint8Array(v.buffer,v.byteOffset,v.byteLength);
 export class BleTransport implements Transport {
  readonly channel='ble' as const;
@@ -24,11 +25,14 @@ export class BleTransport implements Transport {
    // Firmware enforces SC+MITM on every protected operation. A bond alone is not security evidence.
    const metadata=await this.readMetadata();
    await BleClient.startNotifications(device.deviceId,BLE_UUIDS.service,BLE_UUIDS.output,value=>{
+    const packet=bytes(value);
+    // Tail of a transfer whose start this connection never saw: nothing to decode, nothing to report.
+    if(isOrphanFragment(packet,this.assemblyTimer!==undefined))return;
     try {
      if(!this.assemblyTimer)this.assemblyTimer=setTimeout(()=>{this.assembler.reset();this.assemblyTimer=undefined;this.sink.error('BLE: expiró un mensaje incompleto; vuelve a consultar estado.');},10000);
-     const complete=this.assembler.push(bytes(value),performance.now());
+     const complete=this.assembler.push(packet,performance.now());
      if(complete){clearTimeout(this.assemblyTimer);this.assemblyTimer=undefined;const message=decodeAnyMessage(complete);if(message.device_id!==metadata.device_id)throw new Error('wrong_node');this.sink.message(message,'ble',false);}
-    }catch{clearTimeout(this.assemblyTimer);this.assemblyTimer=undefined;this.assembler.reset();this.sink.error('BLE: mensaje inválido descartado; consulta estado o repite recuperación.');}
+    }catch(error){clearTimeout(this.assemblyTimer);this.assemblyTimer=undefined;this.assembler.reset();this.sink.error(`BLE: mensaje inválido descartado (${dropReason(error)}); consulta estado o repite recuperación.`);}
    });
    this.sink.status('ble','connected');return metadata;
   }catch{await this.disconnect();this.sink.status('ble','error');throw new Error('BLE: revisa permisos de dispositivos cercanos, Bluetooth, ventana física y código de la pantalla local (OLED o serie de pruebas habilitada).');}

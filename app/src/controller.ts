@@ -14,6 +14,9 @@ export class NodeController {
  readonly ble:BleConnection;readonly mqtt:MqttConnection;
  private observers=new Set<(m:NodeMessage,c:Channel)=>void>();
  observeMessages(listener:(m:NodeMessage,c:Channel)=>void){this.observers.add(listener);return()=>{this.observers.delete(listener);};}
+ private resetObservers=new Set<(deviceId:string)=>void>();
+ /** Called after the node's journal restarted and the previous history was archived (not deleted). */
+ observeHistoryReset(listener:(deviceId:string)=>void){this.resetObservers.add(listener);return()=>{this.resetObservers.delete(listener);};}
  private notify(message:NodeMessage,channel:Channel){for(const listener of this.observers)try{listener(message,channel);}catch{/* View observers must never interrupt production delivery. */}}
  private receiveQueue=Promise.resolve();private serial:Promise<unknown>=Promise.resolve();private sessionSeq=0;
  constructor(readonly store:StoreApi<NodeStore>,readonly journal:EventJournal,
@@ -39,7 +42,19 @@ export class NodeController {
   const run=this.receiveQueue.then(async()=>{
    const message=validateMessage(input),state=this.store.getState();if(message.device_id!==state.deviceId)return;
    if(message.type==='event'){
-    if(retained)return;await this.journal.append(message);await this.loadHistory();this.notify(message,channel);return;
+    if(retained)return;
+    // The node restarted its journal (USB reinstall / erased flash): archive the old history, never reuse its cursor.
+    const reset=await this.journal.reinitializedBy(message,state.metadata?.boot_id);
+    if(reset)await this.journal.archiveAfterUsb(message.device_id);
+    await this.journal.append(message);await this.loadHistory();
+    if(reset){
+     for(const listener of this.resetObservers)try{listener(message.device_id);}catch{/* View observers must never interrupt delivery. */}
+     const boot=message.boot_id,id=message.device_id;
+     queueMicrotask(()=>{const current=this.store.getState();
+      if(current.deviceId===id&&current.metadata?.boot_id===boot&&Object.values(current.links).includes('connected'))
+       void this.recover().catch(()=>this.store.getState().setError('Historial reiniciado; repite la recuperación por cursor.'));});
+    }
+    this.notify(message,channel);return;
    }
    const pending=message.type==='ack'?matchingAck(state,message,retained):undefined;
    if(message.type==='ack'&&pending?.page&&pending.status!=='applied'&&message.payload.status==='applied'){
@@ -59,7 +74,7 @@ export class NodeController {
  }
  async connectBle(){
   const meta=await this.ble.connect();const s=this.store.getState();
-  if(s.deviceId&&s.deviceId!==meta.device_id)await this.mqtt.disconnect();
+  if(s.deviceId&&s.deviceId!==meta.device_id){this.mqttWanted=null;await this.mqtt.disconnect();}
   this.store.getState().select(meta.device_id);this.store.getState().noteMetadata(meta,this.now());await this.loadHistory();
   await this.send({operation:'get_state',args:{}},'ble');
   this.ble.startPolling(async()=>{await this.send({operation:'get_state',args:{}},'ble');});
@@ -68,6 +83,30 @@ export class NodeController {
  async connectMqtt(settings:MqttSettings){
   if(this.store.getState().deviceId&&this.store.getState().deviceId!==settings.deviceId)await this.ble.disconnect();
   this.store.getState().select(settings.deviceId);await this.loadHistory();await this.mqtt.connect(settings);
+  this.mqttWanted=settings; // remembered only after a successful, explicit connection
+ }
+ private mqttWanted:MqttSettings|null=null;private resuming=false;
+ /**
+  * Back in the foreground: the OS may have closed the MQTT socket while the app was away. If the person had
+  * connected MQTT and did not disconnect it, reconnect, wait for a LIVE state, then resume from the confirmed
+  * cursor. Events are keyed by [device_id,message_id] and the cursor only moves forward through confirmed
+  * pages, so nothing is stored twice and the cursor is never lowered.
+  */
+ async resume(sleep:(ms:number)=>Promise<void>=ms=>new Promise(r=>setTimeout(r,ms)),attempts=30):Promise<void>{
+  const wanted=this.mqttWanted;if(!wanted||this.resuming)return;
+  const before=this.store.getState();
+  if(before.deviceId!==wanted.deviceId||before.links.mqtt==='connected'||before.links.mqtt==='connecting')return;
+  this.resuming=true;
+  try{
+   await this.mqtt.connect(wanted);
+   for(let i=0;i<attempts;i++){const s=this.store.getState();if(s.deviceId!==wanted.deviceId||this.mqttWanted!==wanted)return;if(!s.stale&&s.snapshot?.payload.profile==='cebo')break;await sleep(500);}
+   const s=this.store.getState();
+   if(s.deviceId!==wanted.deviceId||this.mqttWanted!==wanted||s.links.mqtt!=='connected')return;
+   if(s.stale){s.setError('MQTT reconectado, pero aún sin estado vivo del nodo. Usa «Recuperar por cursor» cuando aparezca en vivo.');return;}
+   if(s.error?.startsWith('MQTT: se perdió'))s.setError(null);
+   await this.recover('mqtt');
+  }catch{this.store.getState().setError('No se pudo reconectar MQTT al volver. Conecta de nuevo; el historial y el cursor siguen guardados.');}
+  finally{this.resuming=false;}
  }
  send(request:NodeRequest,preferred?:Channel):Promise<string>{return this.dispatch(request,preferred);}
  private dispatch(request:NodeRequest,preferred?:Channel):Promise<string>{
@@ -112,7 +151,9 @@ export class NodeController {
   if(!disconnected())throw new Error('La conexión cambió; desconecta y vuelve a intentarlo.');
   await this.journal.archiveAfterUsb(id!);await this.loadHistory();
  }
- async disconnectAll(){await Promise.all([this.ble.disconnect(),this.mqtt.disconnect()]);this.store.getState().setError(null);}
+ /** Explicit MQTT disconnection by the person: also cancels the automatic reconnection on return. */
+ async disconnectMqtt(){this.mqttWanted=null;await this.mqtt.disconnect();}
+ async disconnectAll(){this.mqttWanted=null;await Promise.all([this.ble.disconnect(),this.mqtt.disconnect()]);this.store.getState().setError(null);}
 }
 // Demo builds (VITE_SENTINEL_DEMO=1) swap ONLY the BLE transport for an in-memory simulated node and use a separate journal.
 export const controller=new NodeController(nodeStore,new EventJournal(demoMode?`sentinel-journal-demo-${Date.now().toString(36)}`:undefined),demoMode?sink=>({ble:new SimulatedBle(sink),mqtt:new MqttTransport(sink)}):undefined);
