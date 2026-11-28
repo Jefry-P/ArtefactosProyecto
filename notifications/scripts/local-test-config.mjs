@@ -46,7 +46,9 @@ writeFileSync(file, JSON.stringify({
   alerts: {min_severity: 'warning', include_simulated: false, repeat_window_ms: 30000},
   webhook: {url: `http://127.0.0.1:${webhookPort}/hook`, timeout_ms: 3000, allow_insecure_loopback: true,
     auth_header: {name: 'Authorization', value: `Bearer local-test-${randomBytes(12).toString('hex')}`}},
-  status_api: {host: '127.0.0.1', port: 8443, allow_insecure_loopback: true, cors_origins: []},
+  // Orígenes de la app web del PC (Vite) para que su pantalla Cebo pueda consultar el estado.
+  status_api: {host: '127.0.0.1', port: 8443, allow_insecure_loopback: true,
+    cors_origins: ['http://localhost:5173', 'http://127.0.0.1:5173']},
   state_dir: '../state',
 }, null, 2) + '\n', {mode: 0o600});
 console.log(`Configuración escrita en ${file}\nCredencial de la API de estado guardada en ${tokenFile} (no se muestra).`);

@@ -10,8 +10,8 @@ Esta guía describe un procedimiento: **no acredita nada hasta que lo ejecutes**
 | --- | --- | --- |
 | A. Panel HTTP | Rutas, respuesta fija, que la contraseña de prueba no se refleja, límite de conexiones, inactividad, puerto cerrado al salir | — |
 | B. Telnet | Saludo, contraseña, cierre tras 3 intentos, puerto 23 cerrado al salir | — |
-| C. Eventos e historial | Clasificación (informativo, medio, alto), métricas, `cebo.stats`, `cebo.configure`, persistencia tras reiniciar, recuperación tras caer el broker | `cebo.stats` no tiene botón (la pantalla Cebo muestra los mismos contadores cada 5 s): se envía con una herramienta de esta guía (sección 8.2) |
-| D. Webhook | Alerta de un incidente real en tu receptor, deduplicación, reintentos al caer el destino, estado autenticado | HTTPS con certificado de la LAN y consulta desde el teléfono (necesitan un certificado y a P4) |
+| C. Eventos e historial | Clasificación (informativo, medio, alto), métricas, `cebo.stats`, `cebo.configure`, persistencia tras reiniciar, recuperación tras caer el broker | — (la pantalla Cebo tiene el botón **Consultar estadísticas**; la herramienta de línea de comandos de la sección 8.2 es una alternativa) |
+| D. Webhook | Alerta de un incidente real en tu receptor, deduplicación, reintentos al caer el destino, estado autenticado | HTTPS con certificado de la LAN y consulta desde el **teléfono** (necesitan un certificado en el que confíe Android). Desde el navegador del PC sí se consulta, con HTTP en bucle local |
 | E. Push | La API de registro (responde 503 sin credencial) y, **opcionalmente** con tu credencial de Firebase, el rechazo real de un token falso | El envío real a una instalación Android y la recepción con la app cerrada: necesitan la app de P4 y su `google-services.json` |
 
 ## 1. Antes de empezar
@@ -90,6 +90,8 @@ docker compose -f broker/compose.yaml exec mosquitto mosquitto_sub -t "sentinel/
 ## 3.1 La app en el PC (ver y controlar Cebo sin APK)
 
 La pantalla **Cebo de Red Local** (estado de HTTP y Telnet, **Iniciar/Detener Cebo**, **límites**, contadores e historial de intentos) funciona en el navegador del PC conectada al broker por MQTT sobre WebSocket. Lo único que **solo** hace la app del teléfono es el **BLE**: emparejar, enviar el Wi-Fi y cambiar a modo Cebo la primera vez.
+
+Esta rama (`local/app-estado-canales`, y todas las que parten de ella) añade a esa pantalla dos tarjetas al final, sin tocar el resto: **Estadísticas** (envía `cebo.stats` y muestra si el nodo confirma la orden) y **Canales de alerta** (consulta la API de estado del servidor de notificaciones y muestra el webhook y el push). Son una ayuda local para probar; la versión definitiva es la tarea 1.3 de P4 (`sentinel-app-cebo`).
 
 Prepárala una vez, en la raíz del repositorio:
 
@@ -257,7 +259,7 @@ Cada interacción de acceso, login o entrada genera un evento en la terminal E (
 
 ### 8.2 Métricas y `cebo.stats`
 
-Las métricas llegan cada 5 s (`…/metrics`). La orden `cebo.stats` devuelve los mismos valores a demanda. Prepara la herramienta una vez (la parte de Node se explica en la sección 9) y ejecuta:
+Las métricas llegan cada 5 s (`…/metrics`) y se ven en la tabla **Actividad** de la pantalla Cebo. La orden `cebo.stats` devuelve los mismos valores a demanda: pulsa **Consultar estadísticas** (tarjeta *Estadísticas*, al final de la pantalla); **resultado esperado:** *Orden …: Aplicada* y la fila `cebo.stats … applied` en *Órdenes de esta sesión*. La pantalla no muestra el contenido de la respuesta; para verlo, usa la herramienta de línea de comandos (la parte de Node se explica en la sección 9):
 
 ```powershell
 cd notifications
@@ -356,6 +358,8 @@ Antes de empezar, en la terminal D: `$T = Get-Content notifications\config\local
    ```
 
    **Resultado esperado:** `webhook` con `configured:true` y `last_delivery.status:"provider_accepted"` y el `event_id` de la alerta, `read_status:"unknown"`, `pending:0`; y `push` con `configured:false`. No aparece el token, ninguna URL ni IP.
+
+   **Lo mismo desde la app web del PC** (sección 3.1): en la pestaña **Cebo de Red Local**, tarjeta **Canales de alerta**, escribe la dirección `http://127.0.0.1:8443` y como credencial el contenido de `notifications\config\local-test-token.txt` (el campo es de contraseña y no se guarda), y pulsa **Consultar canales**. **Resultado esperado:** tarjetas *Webhook* (*Configurado*, *Aceptado por el destino o proveedor (no implica lectura)* y el evento) y *Push Android* (*Sin configurar*, *Canal sin configurar: no afirma ninguna entrega*). Activa **Actualizar cada 5 s** para seguir en vivo el paso 5 (*Falló: Destino o proveedor no disponible* con *Pendientes 1*, y después *Aceptado* con *Pendientes 0*). La app solo admite HTTP para esta misma máquina; con otra IP exige HTTPS. El `local-test-config.mjs` ya permite los orígenes `http://localhost:5173` y `http://127.0.0.1:5173`; si ya generaste una configuración antes de esta rama, créala de nuevo con `--force`.
 4. **Rechazos de la API.**
 
    ```powershell
@@ -439,6 +443,8 @@ Registra el commit grabado (`git rev-parse --short HEAD`) y, por prueba, PASS, F
 | No llegan mensajes `sentinel/#` | El PC no es alcanzable por el puerto 1883 o hay aislamiento de clientes | Permite el puerto en el firewall privado o usa otra red |
 | `arp` no muestra la ESP32 | Aún no se conectó al broker o no tienes su MAC bien | Espera unos segundos tras entrar en Cebo; usa la tabla de clientes del router |
 | Los botones de la pantalla Cebo están deshabilitados | No hay estado en vivo: el WS no está conectado, el ID de nodo es otro o el nodo no está en Cebo | Conecta el WS (`ws://localhost:9001/mqtt` + tu `$DEVICE`) y espera unos 5 s a que llegue el estado |
+| El panel *Canales de alerta* dice «No se pudo conectar… (CORS)» | El servicio no está en marcha, la dirección es otra o el origen de la app no está en `cors_origins` | Arranca el componente (sección 9.2), usa `http://127.0.0.1:8443` y regenera la configuración con `--force` si es anterior a esta rama |
+| El panel dice «La credencial no es válida» | Credencial de otra configuración | Usa el `local-test-token.txt` actual (cada `--force` genera uno nuevo) |
 | `node-command` dice «No llega ningún estado» | Nodo fuera de modo Cebo o sin MQTT | Entra en Cebo y comprueba la terminal E |
 | `ACK: rejected` con `revision_conflict` | La revisión cambió justo antes | Repite la orden |
 | El webhook no recibe nada | El incidente fue solo informativo, o cayó dentro de la ventana de 30 s | Genera el patrón de 5 logins y espera 35 s entre incidentes |

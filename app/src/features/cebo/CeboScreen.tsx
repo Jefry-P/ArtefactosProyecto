@@ -6,6 +6,7 @@ import {controller} from '../../controller';
 import type {NodeRequest} from '../../protocol';
 import {demoMode} from '../demo/flag';
 import {ceboRows,whenLabel} from './model';
+import CeboTools from './CeboTools';
 const serviceLabels={stopped:'Detenido',starting:'Iniciando',running:'En ejecución',error:'Error'};
 const service=(s:V2ServiceState)=>s.available?serviceLabels[s.status]:'No disponible';
 const interactionLabels:Record<string,string>={connect:'Conexión',access:'Acceso',auth_attempt:'Intento de autenticación',input:'Entrada',disconnect:'Desconexión'};
@@ -31,7 +32,7 @@ export default function CeboScreen(){
   await run({operation:'cebo.configure',args:{http_enabled:true,telnet_enabled:true,max_connections:Number(data.get('max_connections')),idle_timeout_ms:Number(data.get('idle_timeout_ms'))}});
  }
  const banner=demoMode&&<div className="notice" role="status"><strong>Modo demostración.</strong> Los intentos de acceso que ves los genera un nodo simulado dentro de la app.</div>;
- if(!mod)return <section className="card san-screen" aria-label="Cebo de red local">{banner}<h2>Cebo de red local</h2><p className="muted">{state.snapshot?'Modo detenido. Selecciona el perfil Cebo en la pestaña General; el contenido aparece cuando el nodo confirma el cambio.':'Conecta un nodo para ver esta sección.'}</p></section>;
+ if(!mod)return <><section className="card san-screen" aria-label="Cebo de red local">{banner}<h2>Cebo de red local</h2><p className="muted">{state.snapshot?'Modo detenido. Selecciona el perfil Cebo en la pestaña General; el contenido aparece cuando el nodo confirma el cambio.':'Conecta un nodo para ver esta sección.'}</p></section><CeboTools/></>;
  const idle=ready&&!busy,running=mod.http.status==='running'||mod.telnet.status==='running';
  return <div className="san-screen" aria-label="Cebo de red local">
   {banner}
@@ -65,5 +66,6 @@ export default function CeboScreen(){
     :<p className="muted empty-line">Sin intentos de acceso registrados.</p>}
    <p className="muted">Se muestran los 20 más recientes. El contrato no incluye usuarios ni contraseñas, por eso no se muestran. La IP de origen es la observada por el nodo, no una identificación del responsable.</p>
   </section>
+  <CeboTools/>
  </div>;
 }
