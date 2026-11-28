@@ -81,7 +81,7 @@ export async function buildHost(suite) {
   }
   const flags = [...sanitizeFlags, '-std=c++17', '-g', '-Wall', '-Wextra', '-Wno-misleading-indentation',
     ...includes.map(p => '-I' + p)];
-  const names = suite === 'core' ? ['core_test','network_stop_test']
+  const names = suite === 'core' ? ['core_test','network_stop_test','oled_test']
     : ['discovery_test','capture_test','detectors_test','recovery_test','target_persistence_test'];
   const crypto = cryptoLibrary();
   for (const name of names) {
@@ -92,7 +92,8 @@ export async function buildHost(suite) {
     if (suite === 'escudo' && name !== 'target_persistence_test')
       tests.push(join(firmware,'test/stubs/escudo_target_nvs.cpp'));
     const binary = join(cache,name);
-    run('c++', [...flags, ...sources, ...tests, join(cache,'cJSON.o'), crypto, '-o', binary]);
+    const display = name === 'oled_test' ? [join(sketch,'src/sentinel/oled_view.cpp')] : [];
+    run('c++', [...flags, ...sources, ...display, ...tests, join(cache,'cJSON.o'), crypto, '-o', binary]);
     if (name === 'recovery_test') temporary('sentinel-recovery-', directory => {
       for (const phase of ['write','recover','checks']) run(binary,[phase,directory]);
     });
@@ -112,6 +113,7 @@ export async function buildHost(suite) {
       '-I'+join(firmware,'test/transports/include'),
       ...sources, join(sketch,'src/sentinel/connectivity_config.cpp'),
       join(sketch,'src/sentinel/network.cpp'), join(sketch,'src/sentinel/mqtt_discovery.cpp'),
+      join(sketch,'src/sentinel/oled_view.cpp'),
       join(firmware,'test/connectivity_test.cpp'),
       join(cache,'cJSON.o'), crypto, '-o', connectivityBinary]);
     run(connectivityBinary);

@@ -1343,6 +1343,18 @@
           "type": "integer",
           "minimum": 1000,
           "maximum": 60000
+        },
+        "lan_ipv4": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "ipv4",
+              "maxLength": 15
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

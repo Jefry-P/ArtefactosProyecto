@@ -40,6 +40,35 @@ Sustituye `Wi-Fi` por el nombre exacto de la interfaz física en la lista. Elige
 
 Si ejecutas un motor Docker **dentro de la distribución WSL2 en modo NAT**, también necesitas que el puerto TCP publicado en WSL esté disponible en la IPv4 LAN de Windows. Usa Docker Desktop o configura explícitamente el reenvío TCP a WSL en el host. Ese reenvío debe seguir los cambios de IP de WSL. El anunciante sigue ejecutándose en Windows. Consulta [redes NAT y reflejadas en WSL](https://learn.microsoft.com/windows/wsl/networking).
 
+### Arranque desde WSL en modo reflejado
+
+Ejecuta los comandos desde la raíz del repositorio. Esta variante sirve cuando el anunciante de Windows queda en `Esperando respuesta MQTT` y el broker sí acepta MQTT en la IPv4 LAN desde WSL. Mantén un solo anunciante para el broker. Un servicio transitorio de systemd permite cerrar la terminal y dura hasta que se detiene WSL.
+
+```bash
+wslinfo --networking-mode     # debe indicar mirrored
+python3 broker/scripts/manage.py up
+python3 broker/scripts/manage.py ps
+venv="$HOME/.local/share/sentinel-broker/venv"
+python3 -m venv "$venv"       # primera instalación
+"$venv/bin/pip" install -r broker/requirements-discovery.txt
+"$venv/bin/python" broker/scripts/announce.py --list-interfaces
+```
+
+Elige la interfaz cuya IPv4 coincida con la de Wi-Fi indicada por `Get-NetIPAddress -InterfaceAlias Wi-Fi -AddressFamily IPv4` en PowerShell. En este equipo se observó `eth4`; comprueba el nombre después de reiniciar. Sustituye ese valor si corresponde.
+
+```bash
+iface=eth4
+systemd-run --user --unit=sentinel-mqtt-announce --collect \
+  "$venv/bin/python" "$PWD/broker/scripts/announce.py" --interface "$iface"
+journalctl --user -u sentinel-mqtt-announce -n 10 --no-pager
+```
+
+Si la unidad ya está activa, consulta el registro. Para cambiar de interfaz, detenla con `systemctl --user stop sentinel-mqtt-announce` y repite el arranque. La línea `Anunciado … → mqtt://…:1883` confirma que el anunciante recibió el CONNACK en la dirección publicada.
+
+**Comprueba el anuncio desde otro equipo en la misma Wi-Fi que el ESP32** con los comandos del apartado «Comprobar desde la LAN autorizada». Debe aparecer una sola instancia Sentinel con TXT `sentinel=1`, puerto 1883 e IPv4 del broker. Si el puerto responde pero el servicio solo aparece dentro de WSL, revisa el trayecto multicast UDP 5353 entre WSL, Wi-Fi y el cliente. Una prueba TCP desde Windows o una consulta DNS-SD dentro de WSL solo comprueba su propio trayecto.
+
+En la app, conecta por BLE, pasa a Reposo, abre la configuración de Cebo, elige **Buscar automáticamente**, guarda por BLE y pulsa **Continuar a Cebo**. Este paso importa si la última configuración guardada tenía una URI manual. Comprueba en el estado del nodo que Wi-Fi y MQTT llegan a conectados.
+
 ### Inicio persistente
 
 Conserva `restart: unless-stopped` del broker y configura Docker Desktop para iniciar al entrar en Windows, si el equipo lo autoriza. Para el anunciante, crea manualmente una tarea en el Programador de tareas con desencadenador **Al iniciar sesión** y acción **Iniciar un programa**. Usa la ruta absoluta de `broker\.venv\Scripts\python.exe` como programa, `"C:\ruta\del\proyecto\broker\scripts\announce.py" --interface "Wi-Fi"` como argumentos y la raíz del proyecto como carpeta de inicio. Configura una sola instancia, desactiva el límite de duración de ejecución y habilita el reinicio tras error. El proceso puede empezar antes de Docker. Esperará la interfaz y el CONNACK. Para retirar la configuración, deshabilita o elimina la tarea. Detener solo Mosquitto hace que el anunciante retire el servicio y espere que vuelva.

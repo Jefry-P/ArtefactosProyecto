@@ -4,6 +4,13 @@
 #include <cstring>
 #include <initializer_list>
 namespace sentinel {
+void format_ipv4(uint32_t network_order, char (&out)[Ipv4TextSize]) {
+  unsigned char bytes[sizeof(network_order)];
+  memcpy(bytes, &network_order, sizeof(bytes));
+  snprintf(out, sizeof(out), "%u.%u.%u.%u", unsigned(bytes[0]),
+           unsigned(bytes[1]), unsigned(bytes[2]), unsigned(bytes[3]));
+}
+
 cJSON *envelope(const Envelope &e, const char *type, cJSON *payload) {
   auto j = cJSON_CreateObject();
   char id[65];
@@ -92,7 +99,8 @@ cJSON *event_payload(uint64_t cursor, const char *name, Profile profile,
 cJSON *module_state_payload(const Runtime &r, const ModuleSupervisor &modules,
                             const char *ble, const char *wifi, const char *mqtt,
                             bool oled, bool button, bool journal,
-                            bool cebo_button, const char *mqtt_discovery) {
+                            bool cebo_button, const char *mqtt_discovery,
+                            uint32_t cebo_lan_ipv4) {
   auto p = state_payload(r, ble, wifi, mqtt, oled, button, journal,
                          strcmp(ble, "stopped") != 0);
   cJSON_AddBoolToObject(p, "connectivity_configured",
@@ -119,6 +127,16 @@ cJSON *module_state_payload(const Runtime &r, const ModuleSupervisor &modules,
     m->snapshot(s);
     cJSON_Delete(module);
     module = v2::parse(s.state, strnlen(s.state, sizeof(s.state)));
+  }
+  const auto kind = str(module, "kind");
+  if (r.profile == Profile::Cebo && kind && !strcmp(kind, "cebo")) {
+    if (cebo_lan_ipv4) {
+      char address[Ipv4TextSize];
+      format_ipv4(cebo_lan_ipv4, address);
+      cJSON_AddStringToObject(module, "lan_ipv4", address);
+    } else {
+      cJSON_AddNullToObject(module, "lan_ipv4");
+    }
   }
   cJSON_AddItemToObject(p, "module", module);
   return p;

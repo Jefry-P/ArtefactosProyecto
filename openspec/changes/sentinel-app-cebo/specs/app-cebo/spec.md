@@ -15,6 +15,15 @@ La app SHALL mostrar estado HTTP/Telnet, métricas e incidentes reales por MQTT 
 - **WHEN** un cliente accede a HTTP y Telnet
 - **THEN** aparecen ambos tipos de interacción y los contadores correspondientes
 
+#### Scenario: Dirección del ESP32 y URL del servicio HTTP
+
+- **WHEN** un estado v2 vigente por BLE o MQTT indica Cebo con Wi-Fi conectada y una IPv4 asignada
+- **THEN** Servicios muestra la IPv4 del ESP32 y permite copiarla
+- **AND** si el panel HTTP figura en ejecución, permite copiar la URL HTTP de esa IPv4 en el puerto 80
+- **AND** si el campo no existe, informa que el firmware no reporta la IPv4
+- **AND** si el nodo aún espera la dirección, indica DHCP pendiente
+- **AND** cuando el estado es antiguo o se pierde la conectividad, retira la dirección y las acciones de copiado
+
 ### Requirement: Historial e incidentes
 
 La app SHALL conservar y recuperar historial limitado con dedup, filtros y huecos explícitos sin mostrar datos sensibles.

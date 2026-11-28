@@ -1,5 +1,27 @@
 import type {V2EventOrigin} from '@sentinel/contracts';
-import type {NodeEvent} from '../../protocol';
+import {mqttDiscovery,type NodeEvent,type NodeState} from '../../protocol';
+
+export const brokerWaitMs=15000;
+
+export function ceboBrokerStatus(snapshot:NodeState|null,retrying:boolean){
+ if(snapshot?.version!==2||snapshot.payload.profile!=='cebo')return null;
+ const {transport:{wifi,mqtt},phase}=snapshot.payload;
+ const discovery=mqttDiscovery(snapshot);
+ const automatic=discovery!==undefined&&discovery!=='manual';
+ const waiting=(text:string)=>({text,waiting:true,automatic});
+ const settled=(text:string)=>({text,waiting:false,automatic});
+ if(mqtt==='connected')return settled('Broker MQTT conectado.');
+ if(retrying)return waiting('Solicitando un nuevo intento de conexión MQTT…');
+ if(wifi==='error')return settled('El nodo informa un error de conexión Wi-Fi.');
+ if(discovery==='searching')return waiting('Buscando el broker MQTT en la red local…');
+ if(mqtt==='connecting')return waiting(discovery==='found'?'Broker encontrado. Conectando por MQTT…':'Conectando al broker MQTT…');
+ if(discovery==='failed'||(automatic&&mqtt==='error'))
+  return settled('No se pudo conectar al broker automáticamente. El nodo volverá a intentarlo.');
+ if(mqtt==='error')return settled('No se pudo conectar al broker MQTT.');
+ if(discovery==='idle'&&wifi==='connecting')return waiting('Conectando a Wi-Fi para buscar el broker…');
+ if(discovery==='idle'&&wifi==='connected'&&phase==='ready')return waiting('Esperando que el nodo inicie la búsqueda del broker…');
+ return null;
+}
 
 export type CeboRow={
  id:string;ip:string;protocol:'http'|'telnet';port:number;interaction:string;path:string|null;

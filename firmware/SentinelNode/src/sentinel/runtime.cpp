@@ -17,6 +17,7 @@
 #include "include/arduino_environment.h"
 #include "include/module_runtime.h"
 #include "include/network.h"
+#include "include/oled_view.h"
 #include "include/protocol_v2.h"
 #include "include/sentinel.h"
 #include "include/wire.h"
@@ -103,8 +104,30 @@ static struct TransitionCommand {
 static bool has_oled = false, has_button = false;
 static std::atomic<bool> has_time{false};
 static std::atomic<uint64_t> message_seq{0};
+static OledView oled_view;
 static uint64_t passkey_until = 0;
-static char shown_passkey[16] = {};
+static uint32_t passkey_session = 0, next_passkey_ticket = 0;
+static OledPasskey pending_pair;
+static const char *screen_action_error = nullptr;
+static uint64_t action_error_until = 0;
+
+static void screen_action(const char *error) {
+  screen_action_error = error;
+  action_error_until = monotonic_ms() + 8000;
+}
+static void screen_transition(Profile target, const char *error) {
+  screen_action(target == Profile::Cebo && error &&
+                        !strcmp(error, "invalid_state") &&
+                        !network.connectivity_configured()
+                    ? "connectivity_required"
+                    : error);
+}
+static void restored_alert(const cJSON &record, uint64_t sequence) {
+  oled_view.observe(record, sequence, false);
+}
+static void confirmed_alert(const cJSON &record, uint64_t sequence) {
+  oled_view.observe(record, sequence, true);
+}
 static bool serial_display_write(const char *line, size_t n) {
 #if SENTINEL_SERIAL_TEST_DISPLAY
   // Require initialized UART0 and driver acceptance. UART cannot acknowledge
@@ -334,7 +357,8 @@ static cJSON *current_state_payload(bool cebo_button = false) {
   return module_state_payload(visible, modules, ble_status(),
                               network.wifi_state, network.mqtt_state, has_oled,
                               has_button, store.ready && !journal.degraded,
-                              cebo_button, network.mqtt_discovery_state());
+                              cebo_button, network.mqtt_discovery_state(),
+                              network.cebo_lan_ipv4());
 }
 static bool state(Channel ch, uint32_t session = 0) {
   return send_payload(ch, "state", current_state_payload(), session);
@@ -468,6 +492,7 @@ static void handle(Request &r) {
     if (!error) {
       previous_profile = runtime.profile;
       error = modules.transition(target, monotonic_ms());
+      screen_transition(target, error);
       if (!error && modules.transitioning()) {
         transition_command.pending = true;
         transition_command.result = result;
@@ -485,6 +510,9 @@ static void handle(Request &r) {
     }
   } else if (!strcmp(c.operation, "configure_connectivity")) {
     error = network.configure(c.args);
+    screen_action(error && !strcmp(error, "invalid_message")
+                      ? "configuration_rejected"
+                      : error);
     if (!error) {
       ++runtime.revision;
       strcpy(runtime.last_command, c.id);
@@ -492,6 +520,7 @@ static void handle(Request &r) {
   } else if (!strcmp(c.operation, "cebo.retry_mqtt")) {
     error = strcmp(runtime.phase, "ready") ? "invalid_state"
                                             : network.retry_mqtt();
+    screen_action(error ? "mqtt_retry_rejected" : nullptr);
     if (!error) {
       ++runtime.revision;
       strcpy(runtime.last_command, c.id);
@@ -633,6 +662,13 @@ static bool process_busy_result() {
   }
   return true;
 }
+static void finish_passkey(bool displayed) {
+  ble_passkey(pending_pair.connection, pending_pair.session,
+              pending_pair.value, displayed);
+  passkey_until = displayed ? ble_deadline() : 0;
+  passkey_session = displayed ? pending_pair.session : 0;
+  wipe(&pending_pair, sizeof(pending_pair));
+}
 static void handle_signal(const Signal &signal) {
   switch (signal.kind) {
   case Kind::ShortPress: {
@@ -641,6 +677,7 @@ static void handle_signal(const Signal &signal) {
     auto target = modules.next();
     previous_profile = runtime.profile;
     const char *e = modules.transition(target, monotonic_ms());
+    screen_transition(target, e);
     button_transition_pending = modules.transitioning();
     if (!button_transition_pending)
       event(e ? "system.error" : "system.profile_changed", e);
@@ -654,7 +691,9 @@ static void handle_signal(const Signal &signal) {
     break;
   }
   case Kind::PairWindow:
-    if (has_oled || test_display.active()) {
+    if (oled_available() || test_display.active()) {
+      if (pending_pair.ticket)
+        finish_passkey(false);
       ble_window(monotonic_ms() + 120000);
       passkey_until = 0;
       if (test_display.active())
@@ -662,27 +701,28 @@ static void handle_signal(const Signal &signal) {
     }
     break;
   case Kind::Passkey: {
-    const bool window_open = monotonic_ms() < ble_deadline();
-    bool displayed = false;
-    if (window_open) {
-      snprintf(shown_passkey, sizeof(shown_passkey), "%06lu",
-               static_cast<unsigned long>(signal.value));
-      if (has_oled) {
-        has_oled = oled_show("PAIR CODE", shown_passkey, "ANDROID PASSKEY", "120S WINDOW");
-        displayed = has_oled;
-      }
-      displayed = test_display.passkey(signal.value, window_open) || displayed;
+    const auto now = monotonic_ms();
+    if (signal.session != ble_session())
+      break;
+    if (pending_pair.ticket || now >= ble_deadline() || signal.value > 999999) {
+      ble_passkey(signal.connection, signal.session, signal.value, false);
+      break;
     }
-    passkey_until = displayed ? ble_deadline() : 0;
-    ble_passkey(signal.connection, signal.value, displayed);
-    if (!displayed) ble_window(0);
-    wipe(shown_passkey, sizeof(shown_passkey));
+    if (++next_passkey_ticket == 0)
+      ++next_passkey_ticket;
+    pending_pair = {std::min(now + OledPasskey::RenderTimeoutMs, ble_deadline()),
+                    next_passkey_ticket, signal.value, signal.session,
+                    signal.connection};
+    if (oled_available())
+      oled_submit_passkey(pending_pair.ticket, pending_pair.value,
+                          pending_pair.session, pending_pair.deadline);
     break;
   }
-  case Kind::BleDown:
-    passkey_until = 0;
-    wipe(shown_passkey, sizeof(shown_passkey));
+  case Kind::PairComplete:
+    if (signal.session == passkey_session)
+      passkey_until = 0;
     break;
+  case Kind::BleDown:
   case Kind::BleUp:
     break;
   case Kind::WifiUp:
@@ -707,8 +747,11 @@ static void process_request() {
       portENTER_CRITICAL(&pool_lock);
       pending.release(r.slot);
       portEXIT_CRITICAL(&pool_lock);
-    } else
+    } else {
       handle_signal(r.signal);
+      if (r.signal.kind == Kind::Passkey)
+        wipe(&r.signal.value, sizeof(r.signal.value));
+    }
   }
 }
 // Una transición aceptada solo se confirma como aplicada tras observar la
@@ -758,7 +801,8 @@ static void deliver_module_output() {
       } else
         runtime.error = "invalid_message";
     } else if (auto error = persist_module_event(journal, output,
-                                                 context(timestamp), json))
+                                                 context(timestamp), json,
+                                                 confirmed_alert))
       runtime.error = error;
     else {
       ble_send(json, strlen(json));
@@ -818,44 +862,107 @@ static void publish_system_metrics(uint64_t now, bool online,
     last_metrics = now;
   }
 }
-static void refresh_screen(uint64_t now, uint64_t &last_screen) {
-  if (passkey_until && now >= passkey_until) {
-    passkey_until = 0;
-    wipe(shown_passkey, sizeof(shown_passkey));
+static void poll_passkey(uint64_t now) {
+  if (!pending_pair.ticket)
+    return;
+  const bool window_open = now < ble_deadline();
+  switch (pending_pair.decision(now, ble_session(), window_open,
+                                oled_available(),
+                                oled_passkey_shown(pending_pair.ticket))) {
+  case OledPasskey::Decision::Wait:
+    return;
+  case OledPasskey::Decision::Discard:
+    wipe(&pending_pair, sizeof(pending_pair));
+    return;
+  case OledPasskey::Decision::ConfirmOled:
+    finish_passkey(true);
+    return;
+  case OledPasskey::Decision::TrySerial: {
+    const bool displayed = test_display.passkey(pending_pair.value, window_open);
+    finish_passkey(displayed);
+    if (!displayed)
+      ble_window(0);
+    return;
   }
-  if ((has_oled || test_display.active()) && now - last_screen >= 500 && now >= passkey_until) {
-    char connectivity[48];
-    auto short_status = [](const char *s) {
-      return !strcmp(s, "connected")    ? "UP"
-             : !strcmp(s, "connecting") ? "TRY"
-             : !strcmp(s, "error")      ? "ERR"
-                                        : "DOWN";
-    };
-    snprintf(connectivity, sizeof(connectivity), "W:%s M:%s%s",
-             short_status(network.wifi_state),
-             short_status(network.mqtt_state),
-             network.connectivity_configured() ? "" : " SIN CFG");
-    const char *detail = network.configuration_error() ? "resource_error"
-        : runtime.error ? runtime.error
-        : now < ble_deadline() ? "PAIR WINDOW"
-        : !network.connectivity_configured() ? "CONFIG WIFI/MQTT"
-                                            : "BLE CONTROL";
-    if (has_oled)
-      has_oled = oled_show(profile_name(runtime.profile), runtime.phase, connectivity, detail);
-    bool serial_ok = test_display.status(profile_name(runtime.profile), runtime.phase, connectivity, detail);
-    if (!has_oled && !serial_ok) {
+  }
+}
+static void refresh_screen(uint64_t now) {
+  static uint64_t last_screen = 0;
+  static OledFrame last_frame;
+  static bool frame_set = false;
+  if (has_oled && !oled_available()) {
+    has_oled = false;
+    ESP_LOGE("sentinel", "resource_error: OLED write failed");
+    if (!test_display.active()) {
       ble_window(0);
       runtime.error = "resource_error";
     }
-    last_screen = now;
+  }
+  poll_passkey(now);
+  if (passkey_until && (now >= passkey_until || now >= ble_deadline() ||
+                        passkey_session != ble_session()))
+    passkey_until = 0;
+  const bool pairing_code = pending_pair.ticket || passkey_until;
+  if (pairing_code) {
+    // El siguiente cuadro normal debe reemplazar el código aunque su
+    // contenido coincida con el cuadro previo al emparejamiento.
+    frame_set = false;
+    last_screen = 0;
+    oled_view.show_alert(now, true);
+    return;
+  }
+  if ((!has_oled && !test_display.active()) ||
+      (last_screen && now - last_screen < 500))
+    return;
+  last_screen = now;
+  ModuleSnapshot snapshot;
+  cJSON *module = nullptr;
+  if (auto m = modules.get(runtime.profile)) {
+    m->snapshot(snapshot);
+    module = v2::parse(snapshot.state,
+                       strnlen(snapshot.state, sizeof(snapshot.state)));
+    const char *kind = str(module, "kind");
+    if (!kind || strcmp(kind, profile_name(runtime.profile))) {
+      cJSON_Delete(module);
+      module = nullptr;
+    }
+  }
+  OledStatus status{runtime};
+  status.module = module;
+  status.ble = ble_status();
+  status.wifi = network.wifi_state;
+  status.mqtt = network.mqtt_state;
+  status.discovery = network.mqtt_discovery_state();
+  status.action_error = now < action_error_until ? screen_action_error : nullptr;
+  status.cebo_lan_ipv4 = network.cebo_lan_ipv4();
+  status.cebo_available = modules.available(Profile::Cebo);
+  status.configured = network.connectivity_configured();
+  status.configuration_error = network.configuration_error();
+  status.journal_degraded = journal.degraded;
+  status.pair_window = now < ble_deadline();
+  oled_view.show_alert(now, false);
+  const auto frame = oled_view.frame(status, now);
+  cJSON_Delete(module);
+  if (frame_set && !memcmp(&last_frame, &frame, sizeof(frame)))
+    return;
+  last_frame = frame;
+  frame_set = true;
+  if (has_oled)
+    oled_submit(frame);
+  const auto &line = frame.lines;
+  const auto serial_ok = test_display.status(line[0], line[1], line[2], line[3]);
+  if (!has_oled && !serial_ok) {
+    ble_window(0);
+    runtime.error = "resource_error";
+    frame_set = false;
   }
 }
 static void supervisor(void *) {
   Button button;
-  uint64_t last_state = 0, last_metrics = 0, replay = 0, last_screen = 0;
+  uint64_t last_state = 0, last_metrics = 0, replay = 0;
   bool was_online = false;
   const char *last_wifi = nullptr, *last_mqtt = nullptr, *last_discovery = nullptr;
-  uint32_t last_ble_session = 0;
+  uint32_t last_ble_session = 0, last_cebo_lan_ipv4 = 0;
   for (;;) {
     if (!process_busy_result())
       continue;
@@ -877,20 +984,23 @@ static void supervisor(void *) {
     update_snapshot();
     const auto session = ble_session();
     const auto discovery = network.mqtt_discovery_state();
+    const auto cebo_lan_ipv4 = network.cebo_lan_ipv4();
     if (ble_output_ready() &&
         (!last_discovery || session != last_ble_session ||
+         cebo_lan_ipv4 != last_cebo_lan_ipv4 ||
          strcmp(network.wifi_state, last_wifi) ||
          strcmp(network.mqtt_state, last_mqtt) ||
          strcmp(discovery, last_discovery)) &&
         state(Channel::Ble, session)) {
       last_ble_session = session;
+      last_cebo_lan_ipv4 = cebo_lan_ipv4;
       last_wifi = network.wifi_state;
       last_mqtt = network.mqtt_state;
       last_discovery = discovery;
     }
     bool online = synchronize_network(now, was_online, replay, last_state);
     publish_system_metrics(now, online, last_metrics);
-    refresh_screen(now, last_screen);
+    refresh_screen(monotonic_ms());
 #if SENTINEL_SERIAL_TEST_DISPLAY
     static uint64_t last_diagnostics = 0;
     if (now - last_diagnostics >= 5000) {
@@ -969,7 +1079,7 @@ void start() {
     journal.degraded = true;
     runtime.error = "resource_error";
   } else
-    journal.recover();
+    journal.recover(restored_alert);
   report_memory("before_network");
   if (!network.init(device_id)) {
     runtime.healthy = false;

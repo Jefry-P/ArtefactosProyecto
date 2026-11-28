@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "type": "state",
+  "device_id": "node-example",
+  "boot_id": "boot-example",
+  "message_id": "state-cebo-lan",
+  "seq": 2,
+  "uptime_ms": 2000,
+  "timestamp": null,
+  "time_quality": "unknown",
+  "payload": {
+    "profile": "cebo",
+    "phase": "ready",
+    "revision": 3,
+    "last_command_id": null,
+    "transport": {"ble": "connected", "wifi": "connected", "mqtt": "connected"},
+    "peripherals": {"oled": false, "button": true},
+    "capabilities": {
+      "ble_control": true, "mqtt_control": true, "event_journal": true, "oled": false, "button": true,
+      "capture": false, "detectors": false, "honeypot_http": true, "honeypot_telnet": true,
+      "notifications": false, "sanitizador": false
+    },
+    "error": null,
+    "module": {
+      "kind": "cebo",
+      "http": {"available": true, "status": "running"},
+      "telnet": {"available": true, "status": "running"},
+      "active_connections": 0,
+      "max_connections": 6,
+      "idle_timeout_ms": 5000,
+      "lan_ipv4": "192.0.2.24"
+    }
+  }
+}

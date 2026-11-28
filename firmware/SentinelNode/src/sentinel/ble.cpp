@@ -195,8 +195,11 @@ static int gap(struct ble_gap_event *e, void *) {
       ble_gap_terminate(e->enc_change.conn_handle, BLE_ERR_AUTH_FAIL);
     } else if (e->enc_change.status || !secure(e->enc_change.conn_handle))
       ble_gap_terminate(e->enc_change.conn_handle, BLE_ERR_AUTH_FAIL);
-    else
+    else {
+      if (new_client)
+        post({Kind::PairComplete, 0, e->enc_change.conn_handle, ble_session()});
       new_client = false;
+    }
     break;
   case BLE_GAP_EVENT_REPEAT_PAIRING:
     return BLE_GAP_REPEAT_PAIRING_IGNORE;
@@ -213,7 +216,7 @@ static int gap(struct ble_gap_event *e, void *) {
         passkey = esp_random();
       } while (passkey >= 4294000000UL);
       passkey %= 1000000;
-      if (!post({Kind::Passkey, passkey, e->passkey.conn_handle}))
+      if (!post({Kind::Passkey, passkey, e->passkey.conn_handle, ble_session()}))
         ble_gap_terminate(e->passkey.conn_handle, BLE_ERR_AUTH_FAIL);
     }
     break;
@@ -372,8 +375,10 @@ bool ble_send(const char *json, size_t n, uint32_t session) {
 void ble_window(uint64_t deadline) { window_until = deadline; }
 uint64_t ble_deadline() { return window_until.load(); }
 uint32_t ble_session() { return generation.load(); }
-void ble_passkey(uint16_t conn, uint32_t value, bool displayed) {
-  if (!displayed || monotonic_ms() >= window_until || connection != conn) {
+void ble_passkey(uint16_t conn, uint32_t session, uint32_t value, bool displayed) {
+  if (session != generation || connection != conn)
+    return;
+  if (!displayed || monotonic_ms() >= window_until) {
     ble_gap_terminate(conn, BLE_ERR_AUTH_FAIL);
     return;
   }
