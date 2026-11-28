@@ -17,9 +17,9 @@ export function createAlertStore(){
 }
 export const alertStore=createAlertStore();
 /** `observe` must deliver only LIVE, previously unseen events (see NodeController.observeLiveEvents). */
-export function attachAlerts(observe:(listener:(message:NodeMessage)=>void)=>()=>void,store=alertStore){
+export function attachAlerts(observe:(listener:(message:NodeMessage)=>void)=>()=>void,store=alertStore,onNew?:(alert:AppAlert)=>void){
  return observe(message=>{
   if(message.type!=='event')return;
-  const alert=alertFor(message);if(alert)store.getState().push(alert);
+  const alert=alertFor(message);if(alert&&store.getState().push(alert))onNew?.(alert);
  });
 }

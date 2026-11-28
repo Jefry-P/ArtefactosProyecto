@@ -9,7 +9,9 @@ import {modeAvailable,type NodeRequest as CommandRequest,type Profile} from './p
 import {ModuleSection,moduleLabels,eventSummary} from './ModuleSections';
 import {nodeStore} from './store';
 import AlertsPanel from './features/notifications/AlertsPanel';
-import {attachAlerts} from './features/notifications/alerts';
+import SystemAlertsControl from './features/notifications/SystemAlertsControl';
+import {systemAlerts} from './features/notifications/instance';
+import {alertStore,attachAlerts} from './features/notifications/alerts';
 import {controller,ble,connectBle,connectMqtt,disconnectAll,loadHistory,recover,send} from './controller';
 const profiles:{id:Profile;label:string;detail:string}[]=[{id:'idle',label:'Reposo',detail:'Recursos de red detenidos'},{id:'escudo',label:'Escudo',detail:'Control BLE · sin asociación Wi-Fi'},{id:'sanitizador',label:'Sanitizador',detail:'Auditoría y pasarela autorizadas'},{id:'cebo',label:'Cebo',detail:'STA y MQTT autorizados'}];
 function Field({label,children}:{label:string;children:ReactNode}){return <label className="field"><span>{label}</span>{children}</label>;}
@@ -17,11 +19,18 @@ export default function App(){
  useEffect(()=>escudoSession.start(),[]);
  useEffect(()=>sanitizadorSession.start(),[]);
  const state=useStore(nodeStore);const [busy,setBusy]=useState(false);
- useEffect(()=>attachAlerts(l=>controller.observeLiveEvents(l)),[]);
+ useEffect(()=>attachAlerts(l=>controller.observeLiveEvents(l),alertStore,alert=>void systemAlerts.deliver(alert)),[]);
  const [historyReset,setHistoryReset]=useState(false);
  useEffect(()=>controller.observeHistoryReset(()=>setHistoryReset(true)),[]);
  useEffect(()=>{const back=()=>{if(document.visibilityState==='visible')void controller.resume();};document.addEventListener('visibilitychange',back);return()=>document.removeEventListener('visibilitychange',back);},[]);
  const [section,setSection]=useState<'overview'|Exclude<Profile,'idle'>>('overview');
+ useEffect(()=>{void systemAlerts.refresh();const back=()=>{if(document.visibilityState==='visible')void systemAlerts.refresh();};document.addEventListener('visibilitychange',back);return()=>document.removeEventListener('visibilitychange',back);},[]);
+ const navRef=useRef<HTMLElement>(null);const [ceboOpens,setCeboOpens]=useState(0);
+ // Opening Cebo from an alert or a notification also brings the start of the module into view,
+ // even when Cebo was already selected and the page was scrolled down.
+ const openCebo=()=>{setSection('cebo');setCeboOpens(n=>n+1);};
+ useEffect(()=>{if(ceboOpens>0)navRef.current?.scrollIntoView({block:'start'});},[ceboOpens]);
+ useEffect(()=>systemAlerts.notifier.onTap?.(()=>openCebo()),[]);
  const configRef=useRef<HTMLFormElement>(null);const mqttRef=useRef<HTMLFormElement>(null);
  const snapshot=state.snapshot;const payload=snapshot?.payload;
  const connected=Object.values(state.links).includes('connected');
@@ -43,11 +52,12 @@ export default function App(){
  return <div className="app-shell">
   <header className="topbar"><a href="#" className="brand"><span className="brand-mark">S</span><span>Sentinel <b>Node</b><small>Protocolo {state.metadata?.version??snapshot?.version??'v1 / v2'}</small></span></a><span className={'connection-tag '+(connected?'active':'')}><i/>{connected?'Canal conectado':'Sin conexión'}</span></header>
   <main>
-   <AlertsPanel onOpenCebo={()=>setSection('cebo')}/>
+   <AlertsPanel onOpenCebo={openCebo}/>
+   <SystemAlertsControl/>
    <div className="intro"><div><p className="eyebrow">LABORATORIO / CONTROL LOCAL</p><h1>Estado del nodo</h1><p>Conecta un nodo autorizado para consultar su estado y controlar sus perfiles de recursos.</p></div><button className="subtle" disabled={busy||!connected} onClick={()=>void act(disconnectAll)}>Desconectar sesión</button></div>
    {demoMode&&<div className="notice" role="status"><strong>Modo demostración.</strong> Esta compilación usa un nodo simulado dentro de la app. Ningún dato proviene de un ESP32 real.</div>}
    {state.error&&<div className="error-banner" role="alert"><div><strong>No se completó la operación</strong><p>{state.error}</p></div><button className="subtle" onClick={()=>state.setError(null)} aria-label="Cerrar error">×</button></div>}
-   <nav className="module-nav" aria-label="Secciones de módulos"><button className={section==='overview'?'selected':''} aria-pressed={section==='overview'} onClick={()=>setSection('overview')}>General</button>{(Object.keys(moduleLabels) as Exclude<Profile,'idle'>[]).map(profile=><button key={profile} aria-pressed={section===profile} disabled={snapshot?.version!==2||!modeAvailable(snapshot,profile)} onClick={()=>setSection(profile)}>{moduleLabels[profile]}{snapshot?.version!==2||!modeAvailable(snapshot,profile)?' · No disponible':''}</button>)}</nav>
+   <nav ref={navRef} className="module-nav" aria-label="Secciones de módulos"><button className={section==='overview'?'selected':''} aria-pressed={section==='overview'} onClick={()=>setSection('overview')}>General</button>{(Object.keys(moduleLabels) as Exclude<Profile,'idle'>[]).map(profile=><button key={profile} aria-pressed={section===profile} disabled={snapshot?.version!==2||!modeAvailable(snapshot,profile)} onClick={()=>setSection(profile)}>{moduleLabels[profile]}{snapshot?.version!==2||!modeAvailable(snapshot,profile)?' · No disponible':''}</button>)}</nav>
    {section==='escudo'&&<EscudoScreen/>}
    {section==='sanitizador'&&<SanitizadorScreen/>}
    {section==='cebo'&&<CeboScreen/>}

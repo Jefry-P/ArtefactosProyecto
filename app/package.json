@@ -18,6 +18,7 @@
   "@capacitor-community/bluetooth-le": "8.3.0",
   "@capacitor/android": "8.6.0",
   "@capacitor/core": "8.6.0",
+  "@capacitor/local-notifications": "8.3.1",
   "@sentinel/contracts": "0.1.0",
   "mqtt": "5.16.1",
   "react": "19.3.1",
