@@ -333,6 +333,66 @@ int main(int argc, char **argv) {
     fake_nvs::corrupt();
     RuleSet kept = rs;
     CHECK(load_rules(kept) == RulesLoad::Error && kept.count() == rs.count());
+
+    // Espacio real: NVS de 24 KB compartida. Con 12 KB libres, 32 reglas
+    // caben y reemplazar o borrar una solo reescribe esa clave.
+    fake_nvs::reset();
+    fake_nvs::budget = 12 * 1024;
+    CHECK(save_rules(full));
+    RuleSet changed = full;
+    CHECK(changed.put(rule("id05", "changed.example", false, true)) ==
+          RuleSet::Put::Replaced);
+    CHECK(save_rules(changed));
+    CHECK(load_rules(loaded) == RulesLoad::Loaded && loaded.count() == 32 &&
+          loaded.match("changed.example") == RuleAction::Allow &&
+          loaded.match("d05.example") == RuleAction::None);
+    changed.remove("id07");
+    CHECK(save_rules(changed) && load_rules(loaded) == RulesLoad::Loaded &&
+          loaded.count() == 31 && loaded.match("d07.example") == RuleAction::None);
+    // Una sola regla reemplazada una y otra vez nunca agota el espacio.
+    fake_nvs::reset();
+    fake_nvs::budget = 4 * 1024;
+    RuleSet one;
+    one.put(rule("selftest-block", "example.org", true, true));
+    for (int i = 0; i < 5; ++i)
+      CHECK(save_rules(one));
+    CHECK(fake_nvs::used() < 400);
+
+    // Formato anterior (un registro de 9 KB): se lee y se retira al guardar.
+    fake_nvs::reset();
+    {
+      struct Entry {
+        char id[33];
+        char domain[254];
+        uint8_t flags;
+      };
+      struct Legacy {
+        uint8_t header[8];
+        uint8_t count;
+        Entry entries[32];
+      };
+      static Legacy old;
+      memset(&old, 0, sizeof(old));
+      const uint8_t h[8] = {'S', 'N', 'R', 'L', 1, 0, 0, 0};
+      memcpy(old.header, h, 8);
+      old.count = 1;
+      strcpy(old.entries[0].id, "selftest-block");
+      strcpy(old.entries[0].domain, "example.org");
+      old.entries[0].flags = 3;
+      nvs_handle_t nh;
+      nvs_open("sanitiz_dns", NVS_READWRITE, &nh);
+      nvs_set_blob(nh, "rules", &old, sizeof(old));
+      nvs_commit(nh);
+      nvs_close(nh);
+    }
+    CHECK(fake_nvs::used() > 9000);
+    RuleSet migrated;
+    CHECK(load_rules(migrated) == RulesLoad::Loaded && migrated.count() == 1 &&
+          migrated.match("www.example.org") == RuleAction::Block);
+    fake_nvs::budget = 9800; // casi lleno: borrar el legado primero
+    CHECK(save_rules(migrated) && fake_nvs::used() < 400);
+    CHECK(load_rules(migrated) == RulesLoad::Loaded && migrated.count() == 1);
+    fake_nvs::budget = 0;
   }
 
   // ================================================= 1.3 caché y motor
