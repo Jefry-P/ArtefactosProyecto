@@ -323,18 +323,21 @@ bool submit(Channel ch, const char *json, size_t n, bool auth, bool retained,
   busy(ch, json, n, auth, retained, session);
   return false;
 }
-static cJSON *current_state_payload() {
+static cJSON *current_state_payload(bool cebo_button = false) {
   Runtime visible = runtime;
   if (network.configuration_error()) {
     visible.error = "resource_error";
-    visible.phase = "error";
-  }
+    if (!network.connectivity_configured())
+      visible.phase = "error";
+  } else if (!visible.error && !strcmp(network.mqtt_state, "error"))
+    visible.error = "resource_error";
   return module_state_payload(visible, modules, ble_status(),
                               network.wifi_state, network.mqtt_state, has_oled,
-                              has_button, store.ready && !journal.degraded);
+                              has_button, store.ready && !journal.degraded,
+                              cebo_button, network.mqtt_discovery_state());
 }
-static void state(Channel ch, uint32_t session = 0) {
-  send_payload(ch, "state", current_state_payload(), session);
+static bool state(Channel ch, uint32_t session = 0) {
+  return send_payload(ch, "state", current_state_payload(), session);
 }
 static void publish_state() {
   if (network.connected())
@@ -483,13 +486,15 @@ static void handle(Request &r) {
   } else if (!strcmp(c.operation, "configure_connectivity")) {
     error = network.configure(c.args);
     if (!error) {
-      if (runtime.profile == Profile::Cebo && !network.active() &&
-          !network.start_cebo())
-        error = "resource_error";
-      if (!error) {
-        ++runtime.revision;
-        strcpy(runtime.last_command, c.id);
-      }
+      ++runtime.revision;
+      strcpy(runtime.last_command, c.id);
+    }
+  } else if (!strcmp(c.operation, "cebo.retry_mqtt")) {
+    error = strcmp(runtime.phase, "ready") ? "invalid_state"
+                                            : network.retry_mqtt();
+    if (!error) {
+      ++runtime.revision;
+      strcpy(runtime.last_command, c.id);
     }
   } else if (!strcmp(c.operation, "set_time")) {
     timeval tv = command_timeval(str(c.args, "timestamp"));
@@ -545,6 +550,8 @@ static void handle(Request &r) {
   send_payload(r.channel, "ack",
                module_ack_payload(result, error ? "rejected" : "applied"),
                r.session);
+  if (!strcmp(c.operation, "configure_connectivity"))
+    state(r.channel, r.session);
   publish_state();
 }
 static bool identity() {
@@ -638,6 +645,10 @@ static void handle_signal(const Signal &signal) {
     if (!button_transition_pending)
       event(e ? "system.error" : "system.profile_changed", e);
     update_snapshot();
+    if (target == Profile::Cebo && signal.value != 0 &&
+        signal.value == ble_session()) {
+      send_payload(Channel::Ble, "state", current_state_payload(true), signal.value);
+    }
     state(Channel::Ble);
     publish_state();
     break;
@@ -680,15 +691,8 @@ static void handle_signal(const Signal &signal) {
   case Kind::WifiDown:
     network.wifi_down();
     break;
-  case Kind::MqttUp:
-    network.mqtt_up();
-    break;
-  case Kind::MqttDown:
-    network.mqtt_down();
-    break;
-  case Kind::MqttError:
-    network.mqtt_down(true);
-    runtime.error = "resource_error";
+  case Kind::WifiLostIp:
+    network.wifi_lost_ip();
     break;
   }
 }
@@ -827,12 +831,15 @@ static void refresh_screen(uint64_t now, uint64_t &last_screen) {
              : !strcmp(s, "error")      ? "ERR"
                                         : "DOWN";
     };
-    snprintf(connectivity, sizeof(connectivity), "W:%s M:%s",
+    snprintf(connectivity, sizeof(connectivity), "W:%s M:%s%s",
              short_status(network.wifi_state),
-             short_status(network.mqtt_state));
+             short_status(network.mqtt_state),
+             network.connectivity_configured() ? "" : " SIN CFG");
     const char *detail = network.configuration_error() ? "resource_error"
         : runtime.error ? runtime.error
-                        : (now < ble_deadline() ? "PAIR WINDOW" : "BLE CONTROL");
+        : now < ble_deadline() ? "PAIR WINDOW"
+        : !network.connectivity_configured() ? "CONFIG WIFI/MQTT"
+                                            : "BLE CONTROL";
     if (has_oled)
       has_oled = oled_show(profile_name(runtime.profile), runtime.phase, connectivity, detail);
     bool serial_ok = test_display.status(profile_name(runtime.profile), runtime.phase, connectivity, detail);
@@ -847,6 +854,8 @@ static void supervisor(void *) {
   Button button;
   uint64_t last_state = 0, last_metrics = 0, replay = 0, last_screen = 0;
   bool was_online = false;
+  const char *last_wifi = nullptr, *last_mqtt = nullptr, *last_discovery = nullptr;
+  uint32_t last_ble_session = 0;
   for (;;) {
     if (!process_busy_result())
       continue;
@@ -854,13 +863,31 @@ static void supervisor(void *) {
     uint64_t now = monotonic_ms();
     if (has_button) {
       int action = button.update(button_down(), now);
-      if (action && !post({action == 2 ? Kind::PairWindow : Kind::ShortPress}))
+      // Keep the attempt tied to the BLE session present at the physical press.
+      const auto session = action == 1 && !strcmp(ble_status(), "connected")
+                               ? ble_session()
+                               : 0;
+      if (action &&
+          !post({action == 2 ? Kind::PairWindow : Kind::ShortPress, session}))
         runtime.error = "busy";
     }
     complete_transitions(now);
     deliver_module_output();
     network.tick(now, has_time);
     update_snapshot();
+    const auto session = ble_session();
+    const auto discovery = network.mqtt_discovery_state();
+    if (ble_output_ready() &&
+        (!last_discovery || session != last_ble_session ||
+         strcmp(network.wifi_state, last_wifi) ||
+         strcmp(network.mqtt_state, last_mqtt) ||
+         strcmp(discovery, last_discovery)) &&
+        state(Channel::Ble, session)) {
+      last_ble_session = session;
+      last_wifi = network.wifi_state;
+      last_mqtt = network.mqtt_state;
+      last_discovery = discovery;
+    }
     bool online = synchronize_network(now, was_online, replay, last_state);
     publish_system_metrics(now, online, last_metrics);
     refresh_screen(now, last_screen);

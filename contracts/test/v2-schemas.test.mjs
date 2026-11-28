@@ -43,7 +43,7 @@ const commandArgs={
  get_state:{},set_mode:{mode:'sanitizador'},configure_connectivity:{ssid:'Lab ficticio',wifi_password:'fiction-only',mqtt_uri:'mqtt://broker.example.invalid:1883'},set_time:{timestamp:'2026-11-10T12:00:00Z'},read_events:{after_cursor:0,limit:8},
  'escudo.scan':{},'escudo.networks':page,'escudo.select_target':target,'escudo.capture_start':{},'escudo.capture_stop':{},
  'sanitizador.configure_upstream':{ssid:'Lab ficticio',wifi_password:''},'sanitizador.configure_ap':{ssid:'Lab AP',wifi_password:'fiction-only',ipv4:'192.0.2.1',netmask:'255.255.255.0'},'sanitizador.configure_doh':{endpoint:'https://dns.example.invalid/dns-query',ca_certificate:'fixture-public-ca'},'sanitizador.audit':{dns_name:'example.invalid',https_url:'https://example.invalid/',portal_url:'http://example.invalid/'},'sanitizador.audit_result':{job_id:'cmd-test'},'sanitizador.gateway_start':{},'sanitizador.gateway_stop':{},'sanitizador.clients':page,'sanitizador.rules.put':rule,'sanitizador.rules.remove':{rule_id:'rule-test'},'sanitizador.rules.list':page,
- 'cebo.start':{},'cebo.stop':{},'cebo.configure':{http_enabled:true,telnet_enabled:true,max_connections:6,idle_timeout_ms:1000},'cebo.stats':{}
+ 'cebo.start':{},'cebo.stop':{},'cebo.configure':{http_enabled:true,telnet_enabled:true,max_connections:6,idle_timeout_ms:1000},'cebo.stats':{},'cebo.retry_mqtt':{}
 };
 const command=(operation,args=commandArgs[operation])=>message('command',{command_id:'cmd-test',target_boot_id:'boot-test',expected_revision:2,expires_at_uptime_ms:30000,operation,args:clone(args)});
 const detection={detector:'deauth_burst',...target,rssi:-55,auth:'wpa2_personal',cipher:'ccmp',pmf:'unknown',count:20,window_ms:1000,suspicion:'medium',evidence:['deauth_rate']};
@@ -65,12 +65,15 @@ test('all v2 schemas compile strictly and preserve metadata fields',()=>{
  check('metadata',{version:2,device_id:'node-test',boot_id:'boot-test',revision:2,uptime_ms:1000,max_message_bytes:2048});
  check('metadata',{version:2,device_id:'node-test',boot_id:'boot-test',revision:2,uptime_ms:1000,max_message_bytes:4096},false);
 });
-test('all 25 exact operations accept their args and reject unknown or missing args',()=>{
- assert.equal(Object.keys(commandArgs).length,25);
+test('all 26 exact operations accept their args and reject unknown or missing required args',()=>{
+ assert.equal(Object.keys(commandArgs).length,26);
  for(const op of Object.keys(commandArgs)){
   const c=command(op);check('command',c);
   check('command',mutate(c,['payload','args','unknown'],true),false);
-  for(const key of Object.keys(commandArgs[op])){const bad=clone(c);delete bad.payload.args[key];check('command',bad,false);}
+  for(const key of Object.keys(commandArgs[op])){
+   const candidate=clone(c);delete candidate.payload.args[key];
+   check('command',candidate,op==='configure_connectivity'&&key==='mqtt_uri');
+  }
  }
  check('command',command('start_capture',{}),false);check('command',command('start_honeypot',{}),false);
 });
@@ -92,6 +95,25 @@ test('all module states stay coherent, available services do not imply running',
  const san=state('sanitizador');san.module.gateway_status='running';san.capabilities.sanitizador=true;check('state',message('state',san),false);san.module.upstream='connected';for(const k of ['ap','dhcp','nat','dns','doh'])san.module[k]={available:true,status:'running'};check('state',message('state',san));
  san.module.doh.status='error';check('state',message('state',san),false);
  const ceb=state('cebo');ceb.module.http={available:false,status:'running'};check('state',message('state',ceb),false);ceb.module.http={available:true,status:'running'};check('state',message('state',ceb),false);ceb.capabilities.honeypot_http=true;check('state',message('state',ceb));
+});
+test('state v2 reports provisioning independently of MQTT and accepts older states',()=>{
+ for(const profile of ['idle','escudo','sanitizador','cebo']){
+  const payload=state(profile);
+  check('state',message('state',payload));
+  check('state',message('state',{...payload,connectivity_configured:false}));
+  check('state',message('state',{...payload,connectivity_configured:true}));
+  check('state',message('state',{...payload,connectivity_configured:'true'}),false);
+  for(const mqtt_discovery of ['manual','idle','searching','found','failed'])
+   check('state',message('state',{...payload,mqtt_discovery}));
+  for(const mqtt_discovery of [null,'connected'])
+   check('state',message('state',{...payload,mqtt_discovery}),false);
+ }
+});
+test('omission selects automatic v2 connectivity; an explicit URI must be valid',()=>{
+ const args={ssid:'Lab ficticio',wifi_password:'fiction-only'};
+ check('command',command('configure_connectivity',args));
+ for(const mqtt_uri of ['',null,'mqtt://user:password@broker.example.invalid'])
+  check('command',command('configure_connectivity',{...args,mqtt_uri}),false);
 });
 test('all four metric scopes use bounded values, units and closed scope-specific counters',()=>{
  for(const [scope,values] of Object.entries(metricValues)){
@@ -170,6 +192,15 @@ test('identifiers, domains, catalog cursors, MACs and UTC reject final line term
   check('command',mutate(command('escudo.select_target'),['payload','args','ssid'],{encoding:'hex',value:`ff${suffix}`}),false);
   check('command',mutate(command('set_time'),['payload','args','timestamp'],`2026-11-10T12:00:00Z${suffix}`),false);
   check('command',mutate(command('configure_connectivity'),['payload','args','mqtt_uri'],`mqtt://broker.example.invalid:1883${suffix}`),false);
+ }
+});
+test('the physical Cebo attempt marker is optional and accepts only true',()=>{
+ for(const profile of ['idle','escudo','sanitizador','cebo']){
+  const base=message('state',state(profile));
+  check('state',base);
+  check('state',mutate(base,['payload','cebo_button'],true));
+  check('state',mutate(base,['payload','cebo_button'],false),false);
+  check('state',mutate(base,['payload','cebo_button'],'true'),false);
  }
 });
 test('all fixture objects are closed recursively including nested results and details',()=>{

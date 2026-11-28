@@ -61,7 +61,13 @@ export class MqttTransport implements Transport {
  async send(message:NodeCommand){
   if(!this.client?.connected)throw new Error('MQTT desconectado.');
   if(message.device_id!==this.deviceId||bleOnly(message.payload.operation))throw new Error('Esta operación requiere BLE protegido.');
-  await this.client.publishAsync(mqttTopic(message.version,message.device_id,'commands'),new TextDecoder().decode(encodeAnyMessage(message)),{qos:1,retain:false,properties:{messageExpiryInterval:30}});
+  const client=this.client;
+  let interrupt!:()=>void;
+  const interrupted=new Promise<never>((_,reject)=>{interrupt=()=>reject(new Error('Publicación MQTT interrumpida.'));});
+  client.once('close',interrupt);
+  const timer=setTimeout(interrupt,30000);
+  try{await Promise.race([interrupted,client.publishAsync(mqttTopic(message.version,message.device_id,'commands'),new TextDecoder().decode(encodeAnyMessage(message)),{qos:1,retain:false,properties:{messageExpiryInterval:30}})]);}
+  finally{clearTimeout(timer);client.removeListener('close',interrupt);}
  }
  async disconnect(){
   const client=this.client;this.client=undefined;this.deviceId=undefined;

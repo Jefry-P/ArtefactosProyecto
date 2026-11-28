@@ -19,7 +19,7 @@ export const PRIVATE_OPERATIONS = new Set([
   'sanitizador.configure_ap', 'sanitizador.configure_doh',
 ]);
 export function bleOnly(operation:string) {
-  return PRIVATE_OPERATIONS.has(operation) || operation==='set_time' ||
+  return PRIVATE_OPERATIONS.has(operation) || operation==='set_time' || operation==='cebo.retry_mqtt' ||
     operation.startsWith('escudo.') || operation.startsWith('sanitizador.');
 }
 export function makeNodeCommand(meta:NodeMetadata,request:NodeRequest,id:string,elapsed=0):NodeCommand {
@@ -40,13 +40,29 @@ export function modeAvailable(snapshot:NodeState|null,profile:Profile):boolean {
   return p.profile===profile || (profile==='escudo' ? c.capture||c.detectors
     : profile==='cebo' ? c.honeypot_http||c.honeypot_telnet : c.sanitizador);
 }
+export function connectivityConfigured(snapshot:NodeState|null):boolean|null {
+  return snapshot?.version===2 ? snapshot.payload.connectivity_configured??null : null;
+}
+export function mqttDiscovery(snapshot:NodeState|null) {
+  return snapshot?.version===2 ? snapshot.payload.mqtt_discovery : undefined;
+}
+export function activatesCebo(request:NodeRequest):boolean {
+  return request.operation==='cebo.start' || request.operation==='set_mode'&&request.args.mode==='cebo';
+}
 export function operationAvailable(snapshot:NodeState|null,request:NodeRequest):boolean {
   if(['get_state','read_events','set_time','configure_connectivity'].includes(request.operation))return true;
+  if(activatesCebo(request) && (connectivityConfigured(snapshot)!==true ||
+    snapshot?.payload.phase==='error' || snapshot?.payload.phase==='transitioning'))return false;
   if(request.operation==='set_mode')return modeAvailable(snapshot,request.args.mode as Profile);
   if(!snapshot || snapshot.version!==2 || snapshot.payload.phase!=='ready')return false;
   if(request.operation.startsWith('escudo.'))return snapshot.payload.profile==='escudo' &&
     (!request.operation.startsWith('escudo.capture_') || snapshot.payload.capabilities.capture);
   if(request.operation.startsWith('sanitizador.'))return snapshot.payload.profile==='sanitizador'&&snapshot.payload.capabilities.sanitizador;
+  if(request.operation==='cebo.start')return snapshot.payload.profile==='cebo'&&
+    snapshot.payload.capabilities.honeypot_http&&snapshot.payload.capabilities.honeypot_telnet;
+  if(request.operation==='cebo.retry_mqtt')return snapshot.payload.profile==='cebo'&&
+    (snapshot.payload.mqtt_discovery==='failed'&&snapshot.payload.transport.mqtt!=='connected'||
+      snapshot.payload.mqtt_discovery==='manual'&&snapshot.payload.transport.mqtt==='error');
   if(request.operation.startsWith('cebo.'))return snapshot.payload.profile==='cebo'&&
     (snapshot.payload.capabilities.honeypot_http||snapshot.payload.capabilities.honeypot_telnet);
   return false;

@@ -6,6 +6,7 @@ namespace sentinel {
 struct ConnectivityConfig {
   char ssid[33] = {}, wifi_password[64] = {}, uri[257] = {};
   ~ConnectivityConfig() { wipe(this, sizeof(*this)); }
+  bool automatic() const { return !uri[0]; }
   bool from_args(const cJSON *);
   bool valid() const;
 };

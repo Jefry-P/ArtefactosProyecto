@@ -41,3 +41,18 @@ test('normal control refreshes metadata and isolates view observers without retr
  await x.controller.receive(ack,'ble');
  assert.equal(seen.length,1);assert.equal(x.store.getState().commands[0].status,'rejected');assert.equal(x.sent.length,1);off();
 });
+test('a failed state query tries the other connected channel only once',async()=>{
+ const x=setup();
+ const cebo=decodeAnyMessage(readFileSync(new URL('../../contracts/fixtures/v2/states/cebo.valid.json',import.meta.url),'utf8')) as NodeState;
+ x.store.getState().select(cebo.device_id);
+ x.store.getState().receive({...cebo,uptime_ms:9000,payload:{...cebo.payload,revision:20}},'mqtt',false,100);
+ x.setMeta({...x.meta,device_id:cebo.device_id,boot_id:cebo.boot_id,revision:20});
+ x.store.getState().setLink('mqtt','connected');
+ const attempts:string[]=[];
+ x.controller.ble.send=async()=>{attempts.push('ble');if(attempts.length<4)throw Error();};
+ x.controller.mqtt.send=async()=>{attempts.push('mqtt');throw Error();};
+ await assert.rejects(x.controller.send({operation:'get_state',args:{}},'ble'));
+ await new Promise(resolve=>setTimeout(resolve,0));
+ assert.deepEqual(attempts,['ble','mqtt']);
+ assert.deepEqual(x.store.getState().commands.map(c=>c.status),['interrupted','interrupted']);
+});

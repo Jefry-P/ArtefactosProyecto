@@ -225,6 +225,7 @@ const char *admission(const Command &c, Channel channel, Profile profile,
   if (channel == Channel::Mqtt &&
       (!strcmp(c.operation, "configure_connectivity") ||
        !strcmp(c.operation, "set_time") ||
+       !strcmp(c.operation, "cebo.retry_mqtt") ||
        !strncmp(c.operation, "escudo.", 7) ||
        !strncmp(c.operation, "sanitizador.", 12)))
     return "unauthorized";

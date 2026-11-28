@@ -136,6 +136,7 @@ struct Resources {
   // Solo indica una parada pendiente; false conserva los adaptadores síncronos.
   virtual bool network_stopping() const { return false; }
   virtual bool network_released() const = 0;
+  virtual bool connectivity_configured() const { return false; }
   virtual bool start_cebo() = 0;
   virtual bool start_profile(Profile p) {
     return p != Profile::Cebo || start_cebo();

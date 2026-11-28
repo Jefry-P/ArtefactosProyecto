@@ -58,15 +58,17 @@ function checkPackets(output) {
 }
 
 temporary('sentinel-transports-', build => {
-  const vendor = join(build,'vendor'), worker = join(build,'worker'), fixtures = join(build,'fixtures'), output = join(build,'output');
-  for (const directory of [vendor,worker,fixtures,output]) mkdirSync(directory);
+  const vendor = join(build,'vendor'), sketchCopy = join(build,'SentinelNode'), fixtures = join(build,'fixtures');
+  const worker = join(sketchCopy,'src/sentinel');
+  for (const directory of [vendor,worker,fixtures]) mkdirSync(directory,{recursive:true});
   run('tar',['-xzf',wolf.archive,'-C',vendor]);
   const wolfRoot = join(vendor,'wolfMQTT-'+wolf.library.version);
   copyFileSync(join(wolfRoot,'wolfmqtt/options.h.in'),join(wolfRoot,'wolfmqtt/options.h'));
   cpSync(join(harness,'include'),join(worker,'include'),{recursive:true});
   // Only temporary copies of active production are used, never the handoff's old copies.
-  for (const name of ['mqtt_transport.cpp']) copyFileSync(join(sketch,'src/sentinel',name),join(worker,name));
-  for (const name of ['mqtt_transport.h','transport_requirements.h'])
+  copyFileSync(join(sketch,'SentinelConfig.h'),join(sketchCopy,'SentinelConfig.h'));
+  copyFileSync(join(sketch,'src/sentinel/mqtt_transport.cpp'),join(worker,'mqtt_transport.cpp'));
+  for (const name of ['mqtt_transport.h','mqtt_diagnostics.h','transport_requirements.h'])
     copyFileSync(join(sketch,'src/sentinel/include',name),join(worker,'include',name));
   writeFileSync(join(fixtures,'retained-command.bin'),mqttPacket.generate({cmd:'publish',qos:1,retain:true,
     topic:'sentinel/v2/nodes/probe/commands',payload:'{"fixture":true}',messageId:73,properties:{}},{protocolVersion:5}));
@@ -75,12 +77,16 @@ temporary('sentinel-transports-', build => {
     const object = join(build,name+'.o'); objects.push(object);
     run('cc',['-g','-O1',...sanitizeFlags,'-DWOLFMQTT_V5','-I'+wolfRoot,'-c',join(wolfRoot,'src',name+'.c'),'-o',object]);
   }
-  const binary = join(build,'worker_test');
-  run('c++',['-std=c++17','-g','-O1',...sanitizeFlags,'-DWOLFMQTT_V5','-I'+wolfRoot,
-    '-I'+join(worker,'include'),'-I'+worker,'-I'+harness,
-    join(worker,'mqtt_transport.cpp'),join(harness,'fake_runtime.cpp'),join(harness,'worker_test.cpp'),
-    ...objects,'-pthread','-o',binary]);
-  run(binary,[fixtures,output]);
-  checkPackets(output);
+  for (const display of [0,1]) {
+    const binary = join(build,'worker_test_'+display), output = join(build,'output_'+display);
+    mkdirSync(output);
+    run('c++',['-std=c++17','-g','-O1',...sanitizeFlags,'-DWOLFMQTT_V5','-DSENTINEL_SERIAL_TEST_DISPLAY='+display,
+      '-I'+wolfRoot,'-I'+join(worker,'include'),'-I'+worker,'-I'+harness,'-I'+join(harness,'../stubs/connectivity'),
+      join(worker,'mqtt_transport.cpp'),join(harness,'fake_runtime.cpp'),join(harness,'worker_test.cpp'),
+      ...objects,'-pthread','-Wl,--wrap=MqttClient_Init','-o',binary]);
+    run(binary,[fixtures,output]);
+    checkPackets(output);
+    console.log('SENTINEL_SERIAL_TEST_DISPLAY='+display+': local failure diagnostics PASS');
+  }
 });
 console.log('Optional transport host probe: PASS; no physical TCP/radio/RTOS claim.');
