@@ -1,11 +1,13 @@
 #include "include/sanitizador.hpp"
+#include "include/upstream_store.hpp"
+#include <cstdio>
 #include <cstring>
 #include <initializer_list>
 namespace sentinel::sanitizador {
-// Borra la copia de la contraseña: nunca debe quedar en buffers temporales.
+// Borra copias de la contraseña: nunca deben quedar en buffers temporales.
 static void wipe(UpstreamConfig &c) {
-  volatile char *p = c.password;
-  for (size_t i = 0; i < sizeof(c.password); ++i)
+  volatile auto *p = reinterpret_cast<volatile char *>(&c);
+  for (size_t i = 0; i < sizeof(c); ++i)
     p[i] = 0;
 }
 // Copia un string del contrato con límite de bytes y sin NUL interno.
@@ -28,20 +30,40 @@ bool Sanitizador::init(ModuleContext &c) {
   return true;
 }
 
+void Sanitizador::restore() {
+  UpstreamConfig loaded;
+  switch (load_upstream(loaded)) {
+  case UpstreamLoad::Loaded:
+    wipe(upstream);
+    upstream = loaded;
+    has_upstream = true;
+    break;
+  case UpstreamLoad::Missing:
+    break; // no configurado
+  case UpstreamLoad::Error:
+    // Una red válida ya aceptada en este arranque no se descarta por un fallo
+    // transitorio de lectura. El error se informa sin borrar ni formatear.
+    diagnostic = "resource_error";
+    break;
+  }
+  wipe(loaded);
+}
+
 bool Sanitizador::start() {
   if (!context)
     return false;
   active = true;
   link = "disconnected";
-  // Entrar al modo es una orden explícita; si ya se aceptó una red en este
-  // arranque se vuelve a pedir STA. Nunca se inicia AP, NAT, DNS ni DoH aquí.
-  if (has_upstream && !request_sta())
-    link = "error";
+  diagnostic = nullptr;
+  // Se recupera la configuración, pero no se inicia STA, AP, NAT, DNS ni DoH:
+  // la conexión la pide una orden explícita (configure_upstream o, en 1.3,
+  // sanitizador.audit).
+  restore();
   return true;
 }
 
-bool Sanitizador::request_sta() {
-  if (!context->resources().configure_upstream(upstream))
+bool Sanitizador::request_sta(const UpstreamConfig &c) {
+  if (!context->resources().configure_upstream(c))
     return false;
   link = "connecting";
   return true;
@@ -50,10 +72,11 @@ bool Sanitizador::request_sta() {
 void Sanitizador::request_stop() {
   // Todavía no hay tareas, sockets ni servicios propios que esperar. El
   // supervisor libera STA después de que stopped() devuelva true. Cuando
-  // existan trabajos de auditoría (tarea 1.3), aquí se cancelan y stopped()
-  // seguirá en false hasta que terminen.
+  // existan trabajos de auditoría (1.3), aquí se cancelan y stopped() seguirá
+  // en false hasta que terminen.
   active = false;
   link = "disconnected";
+  diagnostic = nullptr;
 }
 
 void Sanitizador::configure_upstream(const ModuleCommand &cmd,
@@ -68,23 +91,27 @@ void Sanitizador::configure_upstream(const ModuleCommand &cmd,
     reply.error = "invalid_args";
     return;
   }
-  // TODO(1.2): guardar y hacer commit en NVS oficial ANTES de confirmar;
-  // ante fallo responder resource_error y conservar la configuración anterior.
-  UpstreamConfig previous = upstream;
-  bool had_previous = has_upstream;
-  upstream = next;
-  has_upstream = true;
-  wipe(next);
-  if (!request_sta()) {
-    wipe(upstream);
-    upstream = previous;
-    has_upstream = had_previous;
-    wipe(previous);
+  // 1) Commit en NVS antes de confirmar. Si falla, nada cambia.
+  if (!save_upstream(next)) {
+    wipe(next);
+    reply.error = "resource_error";
+    return;
+  }
+  // 2) Pedir STA con la red nueva. Si el gestor la rechaza, se deshace el
+  //    guardado para que NVS siga reflejando la configuración anterior.
+  if (!request_sta(next)) {
+    bool rolled_back = has_upstream ? save_upstream(upstream) : erase_upstream();
+    if (!rolled_back)
+      diagnostic = "resource_error";
+    wipe(next);
     link = "error";
     reply.error = "resource_error";
     return;
   }
-  wipe(previous);
+  wipe(upstream);
+  upstream = next;
+  has_upstream = true;
+  wipe(next);
   // Resultado null: la app comprueba el subestado real con get_state.
 }
 
@@ -93,6 +120,8 @@ void Sanitizador::handle(const ModuleCommand &cmd, ModuleReply &reply) {
     reply.error = "invalid_state";
     return;
   }
+  // El gate del núcleo ya exige BLE autorizado para sanitizador.*; MQTT nunca
+  // llega aquí con estas operaciones.
   if (!strcmp(cmd.operation, "sanitizador.configure_upstream"))
     configure_upstream(cmd, reply);
   else
@@ -111,12 +140,25 @@ void Sanitizador::radio_event(const RadioEvent &event) {
     link = "connected";
     break;
   case RadioEvent::Kind::Disconnected:
-    link = has_upstream ? "connecting" : "disconnected";
+    // El gestor reintenta con backoff mientras la red siga configurada.
+    if (strcmp(link, "disconnected"))
+      link = "connecting";
     break;
   default:
     // Frames, scans y clientes AP no pertenecen a este incremento.
     break;
   }
+}
+
+void Sanitizador::flush_event() {
+  if (!diagnostic)
+    return;
+  char details[96];
+  snprintf(details, sizeof(details),
+           "{\"status_code\":\"%s\",\"resource\":\"system\"}", diagnostic);
+  // Si la cola común está llena se reintenta en el siguiente tick.
+  if (context->emit_event("system.status", "warning", details))
+    diagnostic = nullptr;
 }
 
 void Sanitizador::tick(uint64_t) {
@@ -126,6 +168,7 @@ void Sanitizador::tick(uint64_t) {
   for (size_t i = 0; i < RadioQueueSize && context->resources().poll(event);
        ++i)
     radio_event(event);
+  flush_event();
 }
 
 void Sanitizador::snapshot(ModuleSnapshot &out) const {

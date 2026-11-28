@@ -1,10 +1,13 @@
-// Prueba de host de la tarea 1.1 del Sanitizador. Usa solo la API pública y
-// un contexto falso: no acredita radio, BLE ni hardware.
+// Prueba de host de las tareas 1.1 y 1.2 del Sanitizador. Usa la API pública,
+// un contexto falso y un NVS falso en memoria: no acredita radio, BLE, flash
+// real ni hardware.
 #include "../../SentinelNode/src/sanitizador/include/sanitizador.hpp"
+#include "../../SentinelNode/src/sanitizador/include/upstream_store.hpp"
+#include "stubs/nvs.h"
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 using namespace sentinel;
+using namespace sentinel::sanitizador;
 
 static int failures = 0;
 #define CHECK(c)                                                               \
@@ -49,16 +52,24 @@ struct FakeResources final : ModuleResources {
 };
 struct FakeContext final : ModuleContext {
   FakeResources radio;
+  int events = 0;
+  char last_event[128] = {}, last_details[256] = {};
   uint64_t now_ms() const override { return 1000; }
   ModuleResources &resources() override { return radio; }
-  bool emit_event(const char *, const char *, const char *, bool) override {
+  bool emit_event(const char *name, const char *, const char *details,
+                  bool) override {
+    ++events;
+    std::snprintf(last_event, sizeof(last_event), "%s", name);
+    std::snprintf(last_details, sizeof(last_details), "%s", details);
     return true;
   }
   bool publish_metrics(uint32_t, const char *) override { return true; }
 };
 
-static const char *upstream_of(const ModuleSnapshot &s) {
+static const char *upstream_of(const Module &m) {
   static char value[32];
+  ModuleSnapshot s;
+  m.snapshot(s);
   auto j = cJSON_Parse(s.state);
   auto u = cJSON_GetObjectItemCaseSensitive(j, "upstream");
   std::snprintf(value, sizeof(value), "%s",
@@ -73,72 +84,132 @@ static ModuleReply command(Module &m, const char *op, const char *args) {
   cJSON_Delete(a);
   return r;
 }
+static bool is(const char *error, const char *expected) {
+  return error && !strcmp(error, expected);
+}
+static const char *Lab =
+    "{\"ssid\":\"LAB-EXAMPLE\",\"wifi_password\":\"example-only\"}";
 
 int main(int argc, char **argv) {
+  fake_nvs::reset();
   FakeContext ctx;
   Module &m = *sentinel_sanitizador_module();
+
+  // ---- 1.1: ciclo de vida y petición STA ----
   CHECK(m.init(ctx));
   CHECK(m.stopped());
   CHECK(ctx.radio.upstream_calls == 0); // init no adquiere radio
-
-  // Fuera de modo se rechaza cualquier orden.
-  auto r = command(m, "sanitizador.configure_upstream",
-                   "{\"ssid\":\"LAB\",\"wifi_password\":\"x\"}");
-  CHECK(r.error && !strcmp(r.error, "invalid_state"));
+  CHECK(is(command(m, "sanitizador.configure_upstream", Lab).error,
+           "invalid_state")); // fuera de modo
 
   CHECK(m.start());
   CHECK(!m.stopped());
-  CHECK(ctx.radio.upstream_calls == 0); // sin red aceptada no pide STA
+  CHECK(ctx.radio.upstream_calls == 0); // sin red no pide STA
 
-  // Límites del contrato.
-  r = command(m, "sanitizador.configure_upstream",
-              "{\"ssid\":\"\",\"wifi_password\":\"x\"}");
-  CHECK(r.error && !strcmp(r.error, "invalid_args"));
-  r = command(m, "sanitizador.configure_upstream",
-              "{\"ssid\":\"123456789012345678901234567890123\","
-              "\"wifi_password\":\"x\"}");
-  CHECK(r.error && !strcmp(r.error, "invalid_args"));
+  CHECK(is(command(m, "sanitizador.configure_upstream",
+                   "{\"ssid\":\"\",\"wifi_password\":\"x\"}")
+               .error,
+           "invalid_args"));
+  CHECK(is(command(m, "sanitizador.configure_upstream",
+                   "{\"ssid\":\"123456789012345678901234567890123\","
+                   "\"wifi_password\":\"x\"}")
+               .error,
+           "invalid_args"));
+  CHECK(ctx.radio.upstream_calls == 0); // argumentos inválidos: sin efectos
 
-  // Configuración válida: petición STA al gestor y resultado null.
-  r = command(m, "sanitizador.configure_upstream",
-              "{\"ssid\":\"LAB-EXAMPLE\",\"wifi_password\":\"example-only\"}");
+  auto r = command(m, "sanitizador.configure_upstream", Lab);
   CHECK(!r.error && !r.result[0]);
   CHECK(ctx.radio.upstream_calls == 1);
   CHECK(!strcmp(ctx.radio.last.ssid, "LAB-EXAMPLE"));
+  CHECK(!strcmp(upstream_of(m), "connecting"));
   ModuleSnapshot s;
   m.snapshot(s);
-  CHECK(!strcmp(upstream_of(s), "connecting"));
   CHECK(!std::strstr(s.state, "example-only")); // sin secretos en estado
   CHECK(!s.capabilities.sanitizador);
 
-  // Eventos de radio actualizan el enlace.
   ctx.radio.push(RadioEvent::Kind::Connected);
   ctx.radio.push(RadioEvent::Kind::GotIp);
   m.tick(1000);
-  m.snapshot(s);
-  CHECK(!strcmp(upstream_of(s), "connected"));
+  CHECK(!strcmp(upstream_of(m), "connected"));
   ctx.radio.push(RadioEvent::Kind::Disconnected);
   m.tick(1000);
-  m.snapshot(s);
-  CHECK(!strcmp(upstream_of(s), "connecting"));
+  CHECK(!strcmp(upstream_of(m), "connecting"));
 
-  // Fallo del gestor: error sin perder la red anterior.
+  CHECK(is(command(m, "sanitizador.audit", "{}").error, "not_implemented"));
+
+  // ---- 1.2: persistencia ----
+  // Commit antes de confirmar: la red aceptada ya está en NVS.
+  UpstreamConfig stored;
+  CHECK(load_upstream(stored) == UpstreamLoad::Loaded);
+  CHECK(!strcmp(stored.ssid, "LAB-EXAMPLE"));
+
+  // Fallo de commit: resource_error, sin pedir STA y NVS conserva la anterior.
+  fake_nvs::fail_commit = true;
+  int calls = ctx.radio.upstream_calls;
+  CHECK(is(command(m, "sanitizador.configure_upstream",
+                   "{\"ssid\":\"OTRA\",\"wifi_password\":\"\"}")
+               .error,
+           "resource_error"));
+  fake_nvs::fail_commit = false;
+  CHECK(ctx.radio.upstream_calls == calls);
+  CHECK(load_upstream(stored) == UpstreamLoad::Loaded);
+  CHECK(!strcmp(stored.ssid, "LAB-EXAMPLE"));
+
+  // El gestor rechaza la red nueva: se deshace el guardado.
   ctx.radio.accept = false;
-  r = command(m, "sanitizador.configure_upstream",
-              "{\"ssid\":\"OTRA\",\"wifi_password\":\"\"}");
-  CHECK(r.error && !strcmp(r.error, "resource_error"));
+  CHECK(is(command(m, "sanitizador.configure_upstream",
+                   "{\"ssid\":\"OTRA\",\"wifi_password\":\"\"}")
+               .error,
+           "resource_error"));
   ctx.radio.accept = true;
+  CHECK(load_upstream(stored) == UpstreamLoad::Loaded);
+  CHECK(!strcmp(stored.ssid, "LAB-EXAMPLE"));
 
-  // Operaciones de otros incrementos.
-  r = command(m, "sanitizador.audit", "{}");
-  CHECK(r.error && !strcmp(r.error, "not_implemented"));
-
-  // Parada y reentrada: vuelve a pedir STA con la red anterior (LAB-EXAMPLE).
   m.request_stop();
   CHECK(m.stopped());
+
+  // Simula reinicio: un módulo nuevo restaura al entrar, pero NO conecta.
+  {
+    sanitizador::Sanitizador boot;
+    CHECK(boot.init(ctx));
+    calls = ctx.radio.upstream_calls;
+    CHECK(boot.start());
+    CHECK(ctx.radio.upstream_calls == calls); // restaurar no inicia STA
+    CHECK(!strcmp(upstream_of(boot), "disconnected"));
+    boot.tick(1000);
+    CHECK(ctx.events == 0); // lectura correcta: ningún diagnóstico
+    boot.request_stop();
+  }
+
+  // NVS corrupta: se informa system.status sin borrar nada.
+  fake_nvs::corrupt();
+  {
+    sanitizador::Sanitizador boot;
+    CHECK(boot.init(ctx));
+    CHECK(boot.start());
+    boot.tick(1000);
+    boot.request_stop();
+  }
+  CHECK(ctx.events == 1);
+  CHECK(!strcmp(ctx.last_event, "system.status"));
+  CHECK(!strcmp(ctx.last_details,
+                "{\"status_code\":\"resource_error\",\"resource\":\"system\"}"));
+  CHECK(load_upstream(stored) == UpstreamLoad::Error); // no se formateó
+
+  // Sin configuración previa y el gestor rechaza: se borra lo recién guardado.
+  fake_nvs::reset();
+  {
+    sanitizador::Sanitizador boot;
+    CHECK(boot.init(ctx));
+    CHECK(boot.start());
+    ctx.radio.accept = false;
+    CHECK(is(command(boot, "sanitizador.configure_upstream", Lab).error,
+             "resource_error"));
+    ctx.radio.accept = true;
+    CHECK(load_upstream(stored) == UpstreamLoad::Missing);
+    boot.request_stop();
+  }
   CHECK(m.start());
-  CHECK(ctx.radio.upstream_calls == 3);
-  CHECK(!strcmp(ctx.radio.last.ssid, "LAB-EXAMPLE"));
 
   // Guarda el snapshot para validarlo contra el schema v2.
   if (argc > 1) {
