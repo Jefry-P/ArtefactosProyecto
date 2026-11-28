@@ -4,6 +4,7 @@
 #include "../../SentinelNode/src/sanitizador/include/ap_store.hpp"
 #include "../../SentinelNode/src/sanitizador/include/sanitizador.hpp"
 #include "stubs/nvs.h"
+#include "dns_server_stub.hpp"
 #include "traffic_stub.hpp"
 #include <cstdio>
 #include <cstring>
@@ -223,7 +224,14 @@ int main(int argc, char **argv) {
         std::strstr(page, "\"more\":false"));
   save(out, "clients_page2.json", page);
   CHECK(!clients_page_json(table, nullptr, 5, page, sizeof(page))); // >4
-  CHECK(gateway_metrics_json(table, page, sizeof(page)));
+  DnsStats dns_stats;
+  dns_stats.queries = 5;
+  dns_stats.blocked = 1;
+  dns_stats.latency_known = true;
+  dns_stats.latency_ms = 42;
+  CHECK(gateway_metrics_json(table, dns_stats, page, sizeof(page)));
+  CHECK(std::strstr(page, "\"dns_queries\":5") &&
+        std::strstr(page, "\"dns_latency_ms\":42"));
   save(out, "metrics.json", page);
   table.remove(a);
   CHECK(table.count() == 1 && table.total_upload() == 0);
@@ -239,7 +247,8 @@ int main(int argc, char **argv) {
   CHECK(m.init(ctx) && m.start());
   CHECK(field(m, "gateway_status") == "stopped");
   CHECK(field(m, "ap", "status") == "stopped");
-  CHECK(field(m, "dns", "status") == "unavailable"); // sin protección DNS
+  CHECK(field(m, "dns", "status") == "stopped"); // DNS solo con la pasarela
+  CHECK(field(m, "doh", "status") == "unavailable");
 
   CHECK(is(command(m, "sanitizador.gateway_start", "{}"), "invalid_state"));
   CHECK(!command(m, "sanitizador.configure_ap", Ap).error);
@@ -256,6 +265,9 @@ int main(int argc, char **argv) {
   CHECK(ctx.radio.ap_up && traffic_stub::attached);
   CHECK(field(m, "gateway_status") == "starting");
   CHECK(field(m, "nat", "status") == "starting");
+  // DNS local atado a la IP del AP desde el arranque de la pasarela.
+  CHECK(field(m, "dns", "status") == "running" &&
+        dns_server_stub::ip == ip("192.168.50.1"));
   CHECK(is(command(m, "sanitizador.configure_ap", Ap), "busy"));
   CHECK(is(command(m, "sanitizador.configure_upstream",
                    "{\"ssid\":\"OTRA\",\"wifi_password\":\"\"}"),
@@ -306,6 +318,7 @@ int main(int argc, char **argv) {
   CHECK(!ctx.radio.ap_up && !ctx.radio.nat && !traffic_stub::attached);
   CHECK(field(m, "gateway_status") == "stopped" &&
         field(m, "client_count") == "0");
+  CHECK(field(m, "dns", "status") == "stopped" && !dns_server_stub::alive);
 
   // Upstream en la misma subred que el AP: nunca se enruta.
   CHECK(!command(m, "sanitizador.gateway_start", "{}").error);

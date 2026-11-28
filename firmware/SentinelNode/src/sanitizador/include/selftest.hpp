@@ -12,6 +12,8 @@
 //   SELFTEST_HTTPS_OK, SELFTEST_HTTPS_BAD  un HTTPS válido y uno inválido
 // Opcional (encargo B): SELFTEST_AP_SSID y SELFTEST_AP_PASSWORD (8–63) para
 // encender la pasarela 192.168.50.1/24 tras las auditorías.
+// Opcional (encargo C): SELFTEST_BLOCK_DOMAIN, dominio que se bloquea (con
+// subdominios) al configurar el AP; desde el cliente debe dar NXDOMAIN.
 #ifndef SENTINEL_SANITIZADOR_SELFTEST
 #define SENTINEL_SANITIZADOR_SELFTEST 0
 #endif

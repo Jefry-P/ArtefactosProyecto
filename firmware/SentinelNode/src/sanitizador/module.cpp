@@ -1,5 +1,8 @@
 #include "include/sanitizador.hpp"
 #include "include/ap_store.hpp"
+#include "include/dns_server.hpp"
+#include "include/psram.hpp"
+#include "include/rules_store.hpp"
 #include "include/traffic.hpp"
 #include "include/upstream_store.hpp"
 #include <cstdio>
@@ -34,7 +37,17 @@ bool Sanitizador::init(ModuleContext &c) {
   // Solo se prepara el estado: la radio pertenece al gestor y se concede al
   // entrar en el modo.
   context = &c;
-  return true;
+  // Motor DNS y reglas (~35 KB) en PSRAM, una sola vez por arranque.
+  if (!rules)
+    rules = psram_new<RuleSet>();
+  if (!dns)
+    dns = psram_new<DnsEngine>();
+  return rules && dns;
+}
+
+bool Sanitizador::stopped() const {
+  // También espera a que la tarea DNS cierre sus sockets.
+  return !active && !worker_busy && dns_server_stopped();
 }
 
 void Sanitizador::restore() {
@@ -69,6 +82,16 @@ void Sanitizador::restore() {
   volatile auto *b = reinterpret_cast<volatile char *>(&saved_ap);
   for (size_t i = 0; i < sizeof(saved_ap); ++i)
     b[i] = 0;
+  // Reglas DNS aceptadas: se recuperan sin arrancar el servidor DNS.
+  if (rules)
+    switch (load_rules(*rules)) {
+    case RulesLoad::Loaded:
+    case RulesLoad::Missing:
+      break;
+    case RulesLoad::Error:
+      report("resource_error", "dns"); // se conservan las de RAM; sin borrar
+      break;
+    }
 }
 
 bool Sanitizador::start() {
@@ -87,6 +110,7 @@ bool Sanitizador::start() {
   nat_on = false;
   sta_ip = sta_mask = 0;
   clients.clear();
+  dns_state = Dns::Stopped;
 #if SENTINEL_SANITIZADOR_SELFTEST
   selftest_step = 0;
   std::printf("[SANITIZADOR SELFTEST] modo activo; iniciando autoprueba\n");
@@ -305,8 +329,14 @@ void Sanitizador::handle(const ModuleCommand &cmd, ModuleReply &reply) {
     gateway_stop(reply);
   else if (!strcmp(cmd.operation, "sanitizador.clients"))
     list_clients(cmd, reply);
+  else if (!strcmp(cmd.operation, "sanitizador.rules.put"))
+    rules_put(cmd, reply);
+  else if (!strcmp(cmd.operation, "sanitizador.rules.remove"))
+    rules_remove(cmd, reply);
+  else if (!strcmp(cmd.operation, "sanitizador.rules.list"))
+    rules_list(cmd, reply);
   else
-    // configure_doh y rules.* llegan en los encargos C y D.
+    // configure_doh llega en el encargo D.
     reply.error = "not_implemented";
 }
 
@@ -371,6 +401,7 @@ void Sanitizador::tick(uint64_t) {
   tick_audit(context->now_ms());
   tick_gateway(context->now_ms());
   flush_events();
+  flush_dns_events();
 #if SENTINEL_SANITIZADOR_SELFTEST
   selftest_tick();
 #endif
@@ -393,8 +424,8 @@ void Sanitizador::snapshot(ModuleSnapshot &out) const {
   else
     cJSON_AddNullToObject(j, "audit_job_id");
   // Contrato: "running" exige upstream conectado y AP/DHCP/NAT/DNS/DoH en
-  // marcha. Sin DNS local ni DoH (encargos C y D) la pasarela con NAT se
-  // anuncia "degraded": enruta, pero no está protegida.
+  // marcha. Sin DoH (encargo D) la pasarela con NAT se anuncia "degraded":
+  // enruta y filtra DNS, pero no resuelve cifrado.
   constexpr bool dns_protection = false;
   const char *gw = gateway == Gateway::Starting ? "starting"
                    : gateway == Gateway::Running
@@ -418,14 +449,23 @@ void Sanitizador::snapshot(ModuleSnapshot &out) const {
     cJSON_AddBoolToObject(s, "available", true);
     cJSON_AddStringToObject(s, "status", value);
   }
-  // DNS local y DoH: encargos C y D. Sin ellos no hay protección DNS.
-  for (const char *name : {"dns", "doh"}) {
-    auto s = cJSON_AddObjectToObject(j, name);
-    cJSON_AddBoolToObject(s, "available", false);
-    cJSON_AddStringToObject(s, "status", "unavailable");
-  }
+  // DNS local (encargo C): estado real de la tarea y sus sockets.
+  auto d = cJSON_AddObjectToObject(j, "dns");
+  cJSON_AddBoolToObject(d, "available", dns != nullptr);
+  cJSON_AddStringToObject(
+      d, "status",
+      !dns                                                  ? "unavailable"
+      : dns_state == Dns::Running && dns_server_running()   ? "running"
+      : dns_state == Dns::Error ||
+              (dns_state == Dns::Running && !dns_server_running())
+          ? "error"
+          : "stopped");
+  // DoH: encargo D. Sin él no hay resolución cifrada ni protección DNS.
+  auto doh_state = cJSON_AddObjectToObject(j, "doh");
+  cJSON_AddBoolToObject(doh_state, "available", false);
+  cJSON_AddStringToObject(doh_state, "status", "unavailable");
   cJSON_AddNumberToObject(j, "client_count", double(clients.count()));
-  cJSON_AddNumberToObject(j, "rule_count", 0);
+  cJSON_AddNumberToObject(j, "rule_count", rules ? double(rules->count()) : 0);
   if (!j || !cJSON_PrintPreallocated(j, out.state, sizeof(out.state), false))
     out.state[0] = 0;
   cJSON_Delete(j);
@@ -486,6 +526,21 @@ void Sanitizador::selftest_tick() {
     handle({"sanitizador.configure_ap", args, "selftest-ap"}, reply);
     std::printf("[SANITIZADOR SELFTEST] configure_ap: %s\n",
                 reply.error ? reply.error : "applied");
+#ifdef SELFTEST_BLOCK_DOMAIN
+    // Encargo C: regla de bloqueo de laboratorio (con subdominios).
+    if (!reply.error) {
+      cJSON *rule = cJSON_CreateObject();
+      cJSON_AddStringToObject(rule, "rule_id", "selftest-block");
+      cJSON_AddStringToObject(rule, "domain", SELFTEST_BLOCK_DOMAIN);
+      cJSON_AddStringToObject(rule, "action", "block");
+      cJSON_AddBoolToObject(rule, "include_subdomains", true);
+      ModuleReply put;
+      handle({"sanitizador.rules.put", rule, "selftest-rule"}, put);
+      cJSON_Delete(rule);
+      std::printf("[SANITIZADOR SELFTEST] rules.put %s: %s\n",
+                  SELFTEST_BLOCK_DOMAIN, put.error ? put.error : "applied");
+    }
+#endif
   } else if (selftest_step == 4) {
     handle({"sanitizador.gateway_start", args, "selftest-gateway"}, reply);
     std::printf("[SANITIZADOR SELFTEST] gateway_start: %s (conecta un "

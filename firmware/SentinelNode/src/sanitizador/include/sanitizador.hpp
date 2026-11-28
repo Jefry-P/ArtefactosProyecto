@@ -4,10 +4,13 @@
 // 1.2: red de salida persistida en NVS oficial, restaurada sin conectar.
 // 1.3: auditoría DNS/HTTPS/portal asíncrona con timeout y cancelación.
 // Encargo B — sentinel-sanitizador-pasarela: AP autenticado, DHCP, NAT IPv4,
-// clientes con RSSI y contadores. DNS local y DoH llegan en sus encargos;
-// mientras tanto el estado los anuncia como no disponibles.
+// clientes con RSSI y contadores.
+// Encargo C — sentinel-sanitizador-dns: DNS local en la IP del AP con reglas
+// persistentes, caché TTL y contadores. Sin resolvedor cifrado responde
+// SERVFAIL: nunca reenvía DNS plano. DoH llega en el encargo D.
 #include "../../sentinel_api/include/module_api.hpp"
 #include "audit.hpp"
+#include "dns_engine.hpp"
 #include "gateway.hpp"
 #include "selftest.hpp"
 #include <atomic>
@@ -55,6 +58,17 @@ class Sanitizador final : public Module {
   void list_clients(const ModuleCommand &, ModuleReply &);
   void tick_gateway(uint64_t now);
   void close_gateway();
+  // ---- DNS local (encargo C) ----
+  DnsEngine *dns = nullptr; // PSRAM; lo usa la tarea del servidor DNS
+  RuleSet *rules = nullptr; // reglas aceptadas y persistidas (PSRAM)
+  enum class Dns { Stopped, Running, Error };
+  Dns dns_state = Dns::Stopped;
+  void start_dns();
+  void stop_dns();
+  void rules_put(const ModuleCommand &, ModuleReply &);
+  void rules_remove(const ModuleCommand &, ModuleReply &);
+  void rules_list(const ModuleCommand &, ModuleReply &);
+  void flush_dns_events();
 #if SENTINEL_SANITIZADOR_SELFTEST
   int selftest_step = 0; // 0 configurar, 1 audit OK, 2 audit BAD, 3 fin
   void selftest_tick();
@@ -73,10 +87,14 @@ class Sanitizador final : public Module {
   void flush_events();
 
 public:
+  Sanitizador() = default;
+  Sanitizador(const Sanitizador &) = delete;
+  Sanitizador &operator=(const Sanitizador &) = delete;
+  ~Sanitizador() override; // en placa es estático; libera en pruebas de host
   bool init(ModuleContext &) override;
   bool start() override;
   void request_stop() override;
-  bool stopped() const override { return !active && !worker_busy; }
+  bool stopped() const override;
   void handle(const ModuleCommand &, ModuleReply &) override;
   void tick(uint64_t) override;
   void snapshot(ModuleSnapshot &) const override;
