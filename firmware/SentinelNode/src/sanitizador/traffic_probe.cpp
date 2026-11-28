@@ -53,21 +53,40 @@ err_t counting_linkoutput(struct netif *n, pbuf *p) {
         t->count_download(h, bytes);
   return original_linkoutput(n, p);
 }
+
+// Engancha (o vuelve a enganchar) los contadores en la netif del AP. Al
+// arrancar el AP, esp_netif ejecuta de forma asíncrona netif_add(...,
+// tcpip_input) y su init, que reescriben input/linkoutput: por eso no basta
+// con engancharse una vez y refresh_clients lo comprueba cada 2 s.
+bool hook(esp_netif_obj *ap) {
+  auto n = ap ? static_cast<struct netif *>(esp_netif_get_netif_impl(ap))
+              : nullptr;
+  if (!n || !n->input || !n->linkoutput)
+    return false;
+  if (hooked && hooked != n) { // otra netif: se suelta la anterior
+    if (hooked->input == counting_input)
+      hooked->input = original_input;
+    if (hooked->linkoutput == counting_linkoutput)
+      hooked->linkoutput = original_linkoutput;
+  }
+  hooked = n;
+  // Primero el original y después el gancho: la tarea TCP/IP siempre ve un
+  // destino válido.
+  if (n->input != counting_input) {
+    original_input = n->input;
+    n->input = counting_input;
+  }
+  if (n->linkoutput != counting_linkoutput) {
+    original_linkoutput = n->linkoutput;
+    n->linkoutput = counting_linkoutput;
+  }
+  return true;
+}
 } // namespace
 
 bool traffic_attach(esp_netif_obj *ap, ClientTable &table) {
   counters.store(&table, std::memory_order_release);
-  if (hooked)
-    return true;
-  auto n = static_cast<struct netif *>(esp_netif_get_netif_impl(ap));
-  if (!n || !n->input || !n->linkoutput)
-    return false;
-  original_input = n->input;
-  original_linkoutput = n->linkoutput;
-  hooked = n;
-  n->input = counting_input;
-  n->linkoutput = counting_linkoutput;
-  return true;
+  return hook(ap);
 }
 
 void traffic_detach() {
@@ -83,6 +102,8 @@ void traffic_detach() {
 }
 
 void refresh_clients(esp_netif_obj *ap, ClientTable &table, uint64_t now_ms) {
+  if (counters.load(std::memory_order_acquire))
+    hook(ap); // re-engancha si esp_netif reescribió los punteros
   // RSSI desde el driver (lectura; no cambia el modo ni la configuración).
   wifi_sta_list_t stations = {};
   bool have_rssi = esp_wifi_ap_get_sta_list(&stations) == ESP_OK;
