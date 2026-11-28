@@ -46,7 +46,9 @@ struct DnsOutcome {
   uint32_t elapsed_ms = 0;
 };
 struct HttpOutcome {
-  enum class Kind { NotRun, Response, TlsError, Timeout, ConnectError, ClockUnknown };
+  // ResourceError: el dispositivo no pudo preparar la conexión (p. ej. sin
+  // memoria para TLS). No dice nada del destino: nunca es tls_invalid.
+  enum class Kind { NotRun, Response, TlsError, Timeout, ConnectError, ClockUnknown, ResourceError };
   Kind kind = Kind::NotRun;
   int status = 0;
   bool location = false;
@@ -72,6 +74,8 @@ AuditResult no_upstream_result(const char *job_id, uint64_t now_ms);
 cJSON *audit_result_json(const AuditResult &);
 // "info" si las tres pruebas son ok; "warning" en otro caso.
 const char *audit_severity(const AuditResult &);
+// true si alguna prueba no pudo ejecutarse por falta de recursos locales.
+bool audit_resource_error(const HttpOutcome &https, const HttpOutcome &portal);
 
 // ---- Límite con la red real (ESP32: audit_probe.cpp; host: stub de test) ----
 struct AuditProbes {

@@ -4,6 +4,8 @@
 #include "include/audit.hpp"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
+#include "esp_tls_errors.h"
+#include "mbedtls/ssl.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -93,9 +95,15 @@ HttpOutcome probe_http(const char *url) {
     memset(scratch, 0, sizeof(scratch));
   } else {
     int tls_code = 0, tls_flags = 0;
-    esp_http_client_get_and_clear_last_tls_error(client, &tls_code, &tls_flags);
+    esp_err_t tls_err = esp_http_client_get_and_clear_last_tls_error(
+        client, &tls_code, &tls_flags);
     o.elapsed_ms = elapsed_since(start);
-    if (tls && (tls_code || tls_flags))
+    // Sin memoria para preparar TLS (mbedtls_ssl_setup -0x7F00): es un límite
+    // del dispositivo, no evidencia sobre el certificado del destino.
+    if (err == ESP_ERR_NO_MEM || tls_code == MBEDTLS_ERR_SSL_ALLOC_FAILED ||
+        tls_err == ESP_ERR_MBEDTLS_SSL_SETUP_FAILED)
+      o.kind = HttpOutcome::Kind::ResourceError;
+    else if (tls && (tls_code || tls_flags))
       o.kind = HttpOutcome::Kind::TlsError;
     else if (o.elapsed_ms >= AuditTimeoutMs || err == ESP_ERR_HTTP_EAGAIN ||
              err == ESP_ERR_TIMEOUT)

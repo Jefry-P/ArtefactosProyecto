@@ -231,6 +231,10 @@ void Sanitizador::tick_audit(uint64_t now) {
     r.portal = classify_portal(probes.portal);
     r.connectivity = summarize_connectivity(r.dns, r.https, r.portal);
     r.completed_uptime_ms = now;
+    // Una prueba que no pudo ejecutarse por memoria se informa también como
+    // diagnóstico del sistema, sin culpar al destino.
+    if (audit_resource_error(probes.https, probes.portal))
+      diagnostic = "resource_error";
     finish_audit(r);
   }
 }

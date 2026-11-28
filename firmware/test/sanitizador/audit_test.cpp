@@ -146,6 +146,11 @@ int main(int argc, char **argv) {
            HttpsTimeout, false));
   CHECK(is(classify_https(http(K::ConnectError)), CheckStatus::Failed,
            HttpsTimeout, false));
+  // Sin memoria para TLS: fallo local, nunca tls_invalid.
+  CHECK(is(classify_https(http(K::ResourceError)), CheckStatus::Inconclusive,
+           NotRun, false));
+  CHECK(is(classify_portal(http(K::ResourceError)), CheckStatus::Inconclusive,
+           NotRun, false));
   // Reloj desconocido: nunca ok ni https_valid.
   CHECK(is(classify_https(http(K::ClockUnknown)), CheckStatus::Inconclusive,
            NotRun, false));
@@ -247,6 +252,19 @@ int main(int argc, char **argv) {
   CHECK(std::string(r.result) ==
         "{\"kind\":\"sanitizador.audit\",\"audit\":null}");
   CHECK(ctx.radio.upstream_calls == sta_calls); // ya conectando: no repite
+
+  // Sin memoria para TLS: resultado sin culpar al destino + system.status.
+  audit_stub::https = http(K::ResourceError);
+  audit_stub::portal = http(K::Response, 204, 20);
+  r = command(m, "sanitizador.audit", Targets, "audit-job-mem");
+  CHECK(!r.error && r.job);
+  m.tick(ctx.now); // enlace ya conectado: el worker corre en el mismo tick
+  m.tick(ctx.now);
+  r = command(m, "sanitizador.audit_result", "{\"job_id\":\"audit-job-mem\"}");
+  CHECK(!std::strstr(r.result, "tls_invalid"));
+  CHECK(ctx.last_name == "system.status" &&
+        std::strstr(ctx.last_details.c_str(), "resource_error"));
+  audit_stub::https = http(K::Response, 200, 30);
 
   // Timeout de conexión: resultado no_upstream.
   ctx.radio.push(RadioEvent::Kind::Disconnected);

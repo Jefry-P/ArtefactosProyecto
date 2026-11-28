@@ -93,6 +93,7 @@ AuditCheck classify_https(const HttpOutcome &o) {
   using K = HttpOutcome::Kind;
   switch (o.kind) {
   case K::NotRun:
+  case K::ResourceError: // fallo local (memoria), no del certificado
     return check(CheckStatus::Inconclusive, NotRun, -1);
   case K::ClockUnknown:
     // Sin hora válida no se puede comprobar la vigencia: nunca "ok".
@@ -118,6 +119,7 @@ AuditCheck classify_portal(const HttpOutcome &o) {
   switch (o.kind) {
   case K::NotRun:
   case K::ClockUnknown:
+  case K::ResourceError:
     return check(CheckStatus::Inconclusive, NotRun, -1);
   case K::Timeout:
   case K::ConnectError:
@@ -191,6 +193,11 @@ cJSON *audit_result_json(const AuditResult &r) {
   cJSON_AddNumberToObject(j, "completed_uptime_ms",
                           double(r.completed_uptime_ms));
   return j;
+}
+
+bool audit_resource_error(const HttpOutcome &https, const HttpOutcome &portal) {
+  return https.kind == HttpOutcome::Kind::ResourceError ||
+         portal.kind == HttpOutcome::Kind::ResourceError;
 }
 
 const char *audit_severity(const AuditResult &r) {
