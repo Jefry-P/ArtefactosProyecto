@@ -2,6 +2,9 @@
 #include "core.h"
 #include "module_runtime.h"
 namespace sentinel {
+inline constexpr size_t Ipv4TextSize = sizeof("255.255.255.255");
+void format_ipv4(uint32_t network_order, char (&out)[Ipv4TextSize]);
+
 struct Envelope {
   const char *device, *boot;
   uint64_t seq, uptime;
@@ -19,7 +22,8 @@ cJSON *module_state_payload(const Runtime &, const ModuleSupervisor &,
                             const char *ble, const char *wifi, const char *mqtt,
                             bool oled, bool button, bool journal,
                             bool cebo_button = false,
-                            const char *mqtt_discovery = nullptr);
+                            const char *mqtt_discovery = nullptr,
+                            uint32_t cebo_lan_ipv4 = 0);
 cJSON *module_ack_payload(const Result &, const char *status);
 cJSON *module_event_payload(uint64_t, const char *, Profile, const char *code,
                             const char *details, const char *severity = "info",

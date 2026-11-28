@@ -41,6 +41,10 @@ public:
   const char *configure(const cJSON *args);
   const char *retry_mqtt();
   const char *mqtt_discovery_state() const;
+  // La dirección STA está en orden de red y solo es pública durante Cebo.
+  uint32_t cebo_lan_ipv4() const {
+    return owner == Profile::Cebo && !releasing ? ip : 0;
+  }
   bool configuration_error() const { return persistence_error; }
   bool connectivity_configured() const override { return configured; }
   bool stop_network() override;

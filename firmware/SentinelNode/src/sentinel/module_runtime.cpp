@@ -212,7 +212,8 @@ bool ModuleOutputQueue::pop(ModuleOutput &out) {
   return ok;
 }
 const char *persist_module_event(Journal &journal, const ModuleOutput &output,
-                                 const Envelope &env, char json[MaxMessage + 1]) {
+                                 const Envelope &env, char json[MaxMessage + 1],
+                                 Journal::RecordObserver observe) {
   json[0] = 0;
   if (output.metric)
     return "invalid_message";
@@ -223,7 +224,7 @@ const char *persist_module_event(Journal &journal, const ModuleOutput &output,
                                                output.severity, output.simulated)),
                  json))
     return "invalid_message";
-  if (!journal.append(json, strlen(json), cursor)) {
+  if (!journal.append(json, strlen(json), cursor, observe)) {
     json[0] = 0;
     return "resource_error";
   }

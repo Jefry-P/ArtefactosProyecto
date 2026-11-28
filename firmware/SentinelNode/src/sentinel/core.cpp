@@ -508,7 +508,8 @@ int Button::update(bool down, uint64_t now) {
 }
 // La recuperación acepta v1 histórico y v2 validado, sin convertir formatos ni
 // recrear identidades. Una lectura corrupta degrada el journal, no borra NVS.
-static bool validate_journal_record(const char *data, size_t n, uint64_t *cursor) {
+static bool validate_journal_record(const char *data, size_t n, uint64_t *cursor,
+                                    cJSON **record = nullptr) {
   if (!n || n > MaxMessage || !json_text_valid(data, n, true))
     return false;
   const char *end = nullptr;
@@ -563,10 +564,13 @@ static bool validate_journal_record(const char *data, size_t n, uint64_t *cursor
     ok = v2::clean(j) && v2::validate("event", j);
   if (ok)
     *cursor = number(p, "journal_seq");
-  cJSON_Delete(j);
+  if (ok && record)
+    *record = j;
+  else
+    cJSON_Delete(j);
   return ok;
 }
-void Journal::recover() {
+void Journal::recover(RecordObserver observe) {
   highest = 0;
   memset(slots, 0, sizeof(slots));
   char out[MaxMessage + 1];
@@ -578,31 +582,46 @@ void Journal::recover() {
       continue;
     }
     uint64_t seq = 0;
-    if (!validate_journal_record(out, n, &seq) || (seq - 1) % capacity != i) {
+    cJSON *record = nullptr;
+    if (!validate_journal_record(out, n, &seq, observe ? &record : nullptr) ||
+        (seq - 1) % capacity != i) {
+      cJSON_Delete(record);
       degraded = true;
       continue;
     }
     slots[i] = seq;
     if (seq > highest)
       highest = seq;
+    if (record) {
+      observe(*record, seq);
+      cJSON_Delete(record);
+    }
   }
 }
-bool Journal::append(const char *data, size_t n, uint64_t seq) {
+bool Journal::append(const char *data, size_t n, uint64_t seq,
+                     RecordObserver observe) {
   uint64_t actual = 0;
+  cJSON *record = nullptr;
   if (seq != highest + 1 || seq > MaxInteger ||
-      !validate_journal_record(data, n, &actual) ||
+      !validate_journal_record(data, n, &actual, observe ? &record : nullptr) ||
       actual != seq) {
+    cJSON_Delete(record);
     degraded = true;
     return false;
   }
   size_t slot = (seq - 1) % capacity;
   if (!store.write(slot, data, n)) {
+    cJSON_Delete(record);
     degraded = true;
     return false;
   }
   // Solo avanzamos el cursor visible tras confirmar la escritura del Store.
   slots[slot] = seq;
   highest = seq;
+  if (record) {
+    observe(*record, seq);
+    cJSON_Delete(record);
+  }
   return true;
 }
 bool Journal::read(uint64_t cursor, char *out, size_t *n) {

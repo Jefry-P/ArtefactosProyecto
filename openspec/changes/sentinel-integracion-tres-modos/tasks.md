@@ -10,6 +10,8 @@ Responsable único de todas las casillas: **Persona 1**. Estado inicial: todo pe
 - [ ] 1.4 Reconciliar canales, boot/revisión y journal en transiciones; probar IDs estables y rechazo de comandos viejos.
 - [ ] 1.5 Integrar el resumen de la alerta más reciente en OLED desde el flujo central; comprobar físicamente origen/tipo/tiempo disponible, ausencia de alertas, actualización con una nueva alerta, operación sin teléfono y prioridad del emparejamiento, sin secretos ni bloqueos.
 
+El incremento de software de 1.3 y 1.5 se sigue en [sentinel-oled-panel](../sentinel-oled-panel/tasks.md). Las dos casillas de integración requieren su recorrido físico.
+
 ## 2. Comprobación final
 
 - [ ] 2.1 Ejecutar builds y pruebas críticas de firmware, contratos y app; registrar resultados y fallos por dueño sin cambiar código ajeno.
