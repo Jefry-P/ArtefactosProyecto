@@ -10,7 +10,7 @@ Esta guía describe un procedimiento: **no acredita nada hasta que lo ejecutes**
 | --- | --- | --- |
 | A. Panel HTTP | Rutas, respuesta fija, que la contraseña de prueba no se refleja, límite de conexiones, inactividad, puerto cerrado al salir | — |
 | B. Telnet | Saludo, contraseña, cierre tras 3 intentos, puerto 23 cerrado al salir | — |
-| C. Eventos e historial | Clasificación (informativo, medio, alto), métricas, `cebo.stats`, `cebo.configure`, persistencia tras reiniciar, recuperación tras caer el broker | Las órdenes `cebo.stats` y `cebo.configure` no tienen botones en la app: se envían con una herramienta de esta guía (sección 8) |
+| C. Eventos e historial | Clasificación (informativo, medio, alto), métricas, `cebo.stats`, `cebo.configure`, persistencia tras reiniciar, recuperación tras caer el broker | `cebo.stats` no tiene botón (la pantalla Cebo muestra los mismos contadores cada 5 s): se envía con una herramienta de esta guía (sección 8.2) |
 | D. Webhook | Alerta de un incidente real en tu receptor, deduplicación, reintentos al caer el destino, estado autenticado | HTTPS con certificado de la LAN y consulta desde el teléfono (necesitan un certificado y a P4) |
 | E. Push | La API de registro (responde 503 sin credencial) y, **opcionalmente** con tu credencial de Firebase, el rechazo real de un token falso | El envío real a una instalación Android y la recepción con la app cerrada: necesitan la app de P4 y su `google-services.json` |
 
@@ -20,7 +20,7 @@ Esta guía describe un procedimiento: **no acredita nada hasta que lo ejecutes**
 
 **Red.** PC, ESP32 y teléfono en la **misma red Wi-Fi propia**, de 2,4 GHz y sin «aislamiento de clientes». Apunta el SSID, la contraseña y la IPv4 del PC (`ipconfig`). No abras puertos del router: todo queda dentro de la LAN.
 
-**Programas.** Arduino IDE 2 con el core **esp32 3.3.12**, Docker Desktop (iniciado), Node **24** y la app Android de la rama (o su APK; ver [mini-setup](mini-setup.md) §6).
+**Programas.** Arduino IDE 2 con el core **esp32 3.3.12**, Docker Desktop (iniciado), Node **24** y la app Android. Esta rama ya incluye la pantalla **Cebo de Red Local** de P4 (rama `feature/mobile-app`). En este PC **no hay Java ni Android SDK**, así que no puedes generar el APK aquí: pídele a P4 un APK de `feature/mobile-app` (sirve también el de `develop` para el emparejamiento, pero sin la pantalla Cebo nueva). El APK solo es imprescindible para el **BLE**; el resto lo puedes hacer desde el navegador del PC (sección 3.1).
 
 **Código.** Estás en la rama local con todo unido:
 
@@ -87,6 +87,46 @@ En la **terminal E** deja una escucha abierta de todos los mensajes de Sentinel:
 docker compose -f broker/compose.yaml exec mosquitto mosquitto_sub -t "sentinel/#" -v
 ```
 
+## 3.1 La app en el PC (ver y controlar Cebo sin APK)
+
+La pantalla **Cebo de Red Local** (estado de HTTP y Telnet, **Iniciar/Detener Cebo**, **límites**, contadores e historial de intentos) funciona en el navegador del PC conectada al broker por MQTT sobre WebSocket. Lo único que **solo** hace la app del teléfono es el **BLE**: emparejar, enviar el Wi-Fi y cambiar a modo Cebo la primera vez.
+
+Prepárala una vez, en la raíz del repositorio:
+
+```powershell
+npm ci
+npm run build
+```
+
+Y arráncala cuando la necesites (terminal F), con el broker ya levantado:
+
+```powershell
+npm run dev -w app -- --host 127.0.0.1
+```
+
+Abre **http://localhost:5173**. En la tarjeta **MQTT sobre WS** pon el endpoint `ws://localhost:9001/mqtt` y el **ID de nodo** (tu `$DEVICE`) y pulsa **Conectar WS**. Mientras el nodo no esté en modo Cebo no habrá estado en vivo y los botones de la pantalla estarán deshabilitados: es lo esperado.
+
+### Ensayo previo sin la placa (recomendado)
+
+Para ver la pantalla y entender los botones **antes** de tocar el hardware, hay dos ensayos con un nodo **simulado** (todo lo que ves es inventado y marcado como simulado):
+
+1. **Demostración dentro de la app** (no necesita broker):
+
+   ```powershell
+   $env:VITE_SENTINEL_DEMO = '1'; npm run dev -w app -- --host 127.0.0.1
+   ```
+
+   Abre http://localhost:5173, pulsa **Buscar y conectar BLE** (conecta el nodo simulado), en **Perfiles de recursos** elige **Cebo** y abre la pestaña **Cebo de Red Local**. Al terminar, `Remove-Item Env:VITE_SENTINEL_DEMO` y reinicia el servidor.
+2. **Nodo simulado por MQTT** (con el broker de la sección 3 levantado):
+
+   ```powershell
+   node --import tsx simulator/mqtt-node.ts --device sentinel-demo
+   ```
+
+   En la app normal (sin el modo demostración) usa `ws://localhost:9001/mqtt` e ID `sentinel-demo`.
+
+Con el ensayo de demostración comprobé que la pantalla se abre y muestra los servicios, el límite y los botones. El ensayo por MQTT con el simulador no lo he ejecutado (Docker no estaba iniciado).
+
 ## 4. Emparejar y configurar la ESP32 desde la app
 
 1. Cierra cualquier otro cliente BLE (nRF Connect, etc.): el nodo admite una conexión a la vez. Activa Bluetooth en el teléfono y abre la app Sentinel.
@@ -100,6 +140,7 @@ docker compose -f broker/compose.yaml exec mosquitto mosquitto_sub -t "sentinel/
 1. En **General → Perfiles de recursos** pulsa **Cebo**. Si el botón está deshabilitado, el firmware no se compiló con Cebo activado: vuelve a la sección 2.
 2. **Resultado esperado:** `set_mode` termina `applied`; el perfil pasa a Cebo y en la sección **Cebo de Red Local** aparecen **HTTP** y **Telnet**, primero `starting` y en unos segundos `running`, con *Conexiones activas 0 / 6*.
 3. En la terminal E deben aparecer mensajes de `…/state`, `…/availability` (`online`) y, cada 5 s, `…/metrics` con `"scope":"cebo"`.
+   Con la app web del PC (sección 3.1) conectada a ese nodo, la pestaña **Cebo de Red Local** muestra *Actualizado en vivo*, HTTP y Telnet *En ejecución*, *Conexiones activas 0 de 6* y los botones activos.
 4. Averigua la IP de la ESP32. La ESP32 ya habló con tu broker, así que tu PC conoce su dirección física (los 12 dígitos de tu `device_id` son su MAC):
 
    ```powershell
@@ -228,13 +269,15 @@ cd ..
 
 ### 8.3 Configuración y límite compartido
 
+En la pestaña **Cebo de Red Local**, tarjeta **Configuración**, escribe *Conexiones simultáneas* **2** y *Tiempo de inactividad* **15000** ms y pulsa **Aplicar límites**. Alternativa por línea de comandos:
+
 ```powershell
 cd notifications
 node scripts/node-command.mjs $DEVICE cebo.configure --max 2 --idle 15000
 cd ..
 ```
 
-**Resultado esperado:** `ACK: applied`. En la app, el estado de Cebo muestra *Conexiones activas 0 / 2* (pulsa **Consultar estado** si no se actualiza sola). Repite la prueba de seis conexiones de la sección 6: ahora el total entre HTTP y Telnet es 2. Después `cebo.stats` debe mostrar `rejected_connections` mayor que antes.
+**Resultado esperado:** la orden termina aplicada (`ACK: applied` por línea de comandos). La pantalla muestra *Conexiones activas 0 de 2* y *Tiempo de inactividad 15 s* (pulsa **Consultar estado** en General si no se actualiza sola). Repite la prueba de seis conexiones de la sección 6: ahora el total entre HTTP y Telnet es 2. Después `cebo.stats` debe mostrar `rejected_connections` mayor que antes.
 
 Una orden con valores fuera de rango (`--max 9`) se rechaza antes de enviarse.
 
@@ -259,9 +302,11 @@ Una orden con valores fuera de rango (`--max 9`) se rechaza antes de enviarse.
 3. Arranca el broker: `docker compose -f broker/compose.yaml start`, y espera a que el nodo se reconecte (unos segundos, con reintentos de 1 a 30 s).
 4. **Resultado esperado:** en la terminal E llegan los eventos generados durante la caída y las alertas **con el mismo `message_id`** de siempre. Los eventos antiguos pueden reenviarse; el consumidor los distingue por ID.
 
-### 8.6 Salir del modo
+### 8.6 Detener Cebo y salir del modo
 
-En **Perfiles** pulsa **Reposo**. **Resultado esperado:** `applied` y, pasados unos segundos, `Test-NetConnection $IP -Port 80` y `-Port 23` dan `False`: el modo cerró los servidores y no queda ninguna sesión.
+**Detener sin salir del modo.** En la pantalla Cebo pulsa **Detener Cebo**. **Resultado esperado:** HTTP y Telnet pasan a *Detenido*, los puertos 80 y 23 dan `False` en `Test-NetConnection`, y el perfil sigue siendo Cebo. **Iniciar Cebo** los vuelve a abrir (`True`).
+
+**Salir del modo.** En **Perfiles** pulsa **Reposo**. **Resultado esperado:** `applied` y, pasados unos segundos, `Test-NetConnection $IP -Port 80` y `-Port 23` dan `False`: el modo cerró los servidores y no queda ninguna sesión.
 
 ## 9. Prueba D: componente de alertas con webhook
 
@@ -393,6 +438,7 @@ Registra el commit grabado (`git rev-parse --short HEAD`) y, por prueba, PASS, F
 | HTTP/Telnet se quedan en `starting` | El nodo no tiene IPv4 de la LAN | Revisa SSID y contraseña, que la red sea de 2,4 GHz y la URI MQTT con la IP del PC |
 | No llegan mensajes `sentinel/#` | El PC no es alcanzable por el puerto 1883 o hay aislamiento de clientes | Permite el puerto en el firewall privado o usa otra red |
 | `arp` no muestra la ESP32 | Aún no se conectó al broker o no tienes su MAC bien | Espera unos segundos tras entrar en Cebo; usa la tabla de clientes del router |
+| Los botones de la pantalla Cebo están deshabilitados | No hay estado en vivo: el WS no está conectado, el ID de nodo es otro o el nodo no está en Cebo | Conecta el WS (`ws://localhost:9001/mqtt` + tu `$DEVICE`) y espera unos 5 s a que llegue el estado |
 | `node-command` dice «No llega ningún estado» | Nodo fuera de modo Cebo o sin MQTT | Entra en Cebo y comprueba la terminal E |
 | `ACK: rejected` con `revision_conflict` | La revisión cambió justo antes | Repite la orden |
 | El webhook no recibe nada | El incidente fue solo informativo, o cayó dentro de la ventana de 30 s | Genera el patrón de 5 logins y espera 35 s entre incidentes |
