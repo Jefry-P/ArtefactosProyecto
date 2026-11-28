@@ -5,7 +5,15 @@
 #include "esp_wifi.h"
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
+#include <atomic>
 #include <cstring>
+// esp_netif_get_netif_impl vive en esp_netif_net_stack.h; el SDK precompilado
+// de Arduino no siempre expone esa cabecera, pero sí el símbolo.
+#if __has_include("esp_netif_net_stack.h")
+#include "esp_netif_net_stack.h"
+#else
+extern "C" void *esp_netif_get_netif_impl(esp_netif_t *esp_netif);
+#endif
 namespace sentinel::sanitizador {
 namespace {
 // Una sola netif de AP: estado estático, como el resto de la pasarela.
