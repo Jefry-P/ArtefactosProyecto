@@ -510,6 +510,22 @@ bool Network::configure_ap(const ApConfig &cfg) {
   sta = ap_active = true;
   return true;
 }
+bool Network::stop_ap() {
+  if (owner != Profile::Sanitizador)
+    return false;
+  if (napt_active && !napt(false))
+    return false;
+  if (!ap_active)
+    return true;
+  auto err = esp_netif_dhcps_stop(ap_handle);
+  if (err != ESP_OK && err != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED)
+    return false;
+  // Conserva STA (upstream) si estaba activa; sin STA el driver queda en NULL.
+  if (esp_wifi_set_mode(sta ? WIFI_MODE_STA : WIFI_MODE_NULL) != ESP_OK)
+    return false;
+  ap_active = false;
+  return true;
+}
 bool Network::napt(bool enabled) {
   if (enabled && (owner != Profile::Sanitizador || !ap_active || !ip))
     return false;

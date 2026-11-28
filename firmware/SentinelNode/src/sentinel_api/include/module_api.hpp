@@ -86,6 +86,9 @@ public:
   virtual bool configure_upstream(const UpstreamConfig &) = 0;
   virtual bool configure_ap(const ApConfig &) = 0;
   virtual bool napt(bool enabled) = 0;
+  // Apaga AP y DHCP (y NAPT si sigue activo) sin salir del modo; STA queda
+  // como estaba. Default: no soportado, para no romper consumidores previos.
+  virtual bool stop_ap() { return false; }
   // Borrowed handles: never destroy/replace them or start/stop Wi-Fi drivers.
   virtual esp_netif_obj *sta_netif() const = 0;
   virtual esp_netif_obj *ap_netif() const = 0;
