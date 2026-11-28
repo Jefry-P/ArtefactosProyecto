@@ -1,6 +1,10 @@
 #include "include/sanitizador.hpp"
 #include "include/upstream_store.hpp"
 #include <cstdio>
+#if SENTINEL_SANITIZADOR_SELFTEST
+#include <sys/time.h>
+#include <ctime>
+#endif
 #include <cstring>
 #include <initializer_list>
 namespace sentinel::sanitizador {
@@ -61,6 +65,10 @@ bool Sanitizador::start() {
   job_id[0] = 0;
   cancel = false;
   event_pending = false;
+#if SENTINEL_SANITIZADOR_SELFTEST
+  selftest_step = 0;
+  std::printf("[SANITIZADOR SELFTEST] modo activo; iniciando autoprueba\n");
+#endif
   // Se recupera la configuración, pero no se inicia STA, AP, NAT, DNS ni DoH:
   // la conexión la pide una orden explícita (configure_upstream o, en 1.3,
   // sanitizador.audit).
@@ -76,6 +84,11 @@ bool Sanitizador::request_sta(const UpstreamConfig &c) {
 }
 
 void Sanitizador::request_stop() {
+#if SENTINEL_SANITIZADOR_SELFTEST
+  if (audit == Audit::WaitingLink || audit == Audit::Running)
+    std::printf("[SANITIZADOR SELFTEST] salida durante auditoria %s: "
+                "cancelando\n", job_id);
+#endif
   // Cancela la auditoría en curso. stopped() sigue en false hasta que la
   // tarea worker termina su prueba actual (como mucho ~5 s) y suelta sus
   // sockets; después el supervisor libera STA. Nunca se arranca AP aquí.
@@ -173,6 +186,10 @@ bool Sanitizador::launch_worker() {
     return false;
   }
   audit = Audit::Running;
+#if SENTINEL_SANITIZADOR_SELFTEST
+  std::printf("[SANITIZADOR SELFTEST] auditoria %s EN CURSO "
+              "(para 2.2: pulsa el boton ahora)\n", job_id);
+#endif
   return true;
 }
 
@@ -188,6 +205,14 @@ void Sanitizador::finish_audit(const AuditResult &r) {
   has_last = true;
   audit = Audit::Complete;
   event_pending = true;
+#if SENTINEL_SANITIZADOR_SELFTEST
+  if (auto j = audit_result_json(r)) {
+    char text[ModuleJsonBytes + 1];
+    if (cJSON_PrintPreallocated(j, text, sizeof(text), false))
+      std::printf("[SANITIZADOR SELFTEST] resultado %s\n", text);
+    cJSON_Delete(j);
+  }
+#endif
 }
 
 void Sanitizador::tick_audit(uint64_t now) {
@@ -299,6 +324,9 @@ void Sanitizador::tick(uint64_t) {
     radio_event(event);
   tick_audit(context->now_ms());
   flush_events();
+#if SENTINEL_SANITIZADOR_SELFTEST
+  selftest_tick();
+#endif
 }
 
 void Sanitizador::snapshot(ModuleSnapshot &out) const {
@@ -332,6 +360,46 @@ void Sanitizador::snapshot(ModuleSnapshot &out) const {
   out.capabilities = {};
   out.target_selected = false;
 }
+
+#if SENTINEL_SANITIZADOR_SELFTEST
+// Solo laboratorio: recorre configure_upstream → audit (HTTPS válido) →
+// audit (HTTPS inválido) usando el mismo handle() que las órdenes BLE.
+void Sanitizador::selftest_tick() {
+  if (!active || selftest_step >= 3 || audit == Audit::WaitingLink ||
+      audit == Audit::Running)
+    return;
+  // Hora de laboratorio solo si nadie ha fijado una válida con set_time.
+  if (std::time(nullptr) < 1735689600) {
+    timeval tv = {};
+    tv.tv_sec = time_t(SELFTEST_EPOCH);
+    settimeofday(&tv, nullptr);
+  }
+  ModuleReply reply;
+  cJSON *args = cJSON_CreateObject();
+  if (selftest_step == 0) {
+    cJSON_AddStringToObject(args, "ssid", SELFTEST_SSID);
+    cJSON_AddStringToObject(args, "wifi_password", SELFTEST_PASSWORD);
+    handle({"sanitizador.configure_upstream", args, "selftest-config"}, reply);
+    std::printf("[SANITIZADOR SELFTEST] configure_upstream: %s\n",
+                reply.error ? reply.error : "applied");
+  } else {
+    cJSON_AddStringToObject(args, "dns_name", SELFTEST_DNS);
+    cJSON_AddStringToObject(args, "https_url", selftest_step == 1
+                                                   ? SELFTEST_HTTPS_OK
+                                                   : SELFTEST_HTTPS_BAD);
+    cJSON_AddStringToObject(args, "portal_url", SELFTEST_PORTAL);
+    const char *id = selftest_step == 1 ? "selftest-https-ok" : "selftest-https-bad";
+    handle({"sanitizador.audit", args, id}, reply);
+    std::printf("[SANITIZADOR SELFTEST] audit %s: %s\n", id,
+                reply.error ? reply.error : "job aceptado");
+  }
+  cJSON_Delete(args);
+  // Un error detiene la secuencia para no repetir en bucle.
+  selftest_step = reply.error ? 3 : selftest_step + 1;
+  if (selftest_step == 3)
+    std::printf("[SANITIZADOR SELFTEST] secuencia terminada\n");
+}
+#endif
 } // namespace sentinel::sanitizador
 
 extern "C" sentinel::Module *sentinel_sanitizador_module() {

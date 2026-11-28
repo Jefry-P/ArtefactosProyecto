@@ -7,6 +7,7 @@
 // estado los anuncia como no disponibles.
 #include "../../sentinel_api/include/module_api.hpp"
 #include "audit.hpp"
+#include "selftest.hpp"
 #include <atomic>
 namespace sentinel::sanitizador {
 class Sanitizador final : public Module {
@@ -29,6 +30,10 @@ class Sanitizador final : public Module {
   std::atomic<bool> cancel{false}, worker_busy{false}, worker_done{false};
   AuditResult last;              // último resultado retenido
   bool has_last = false, event_pending = false;
+#if SENTINEL_SANITIZADOR_SELFTEST
+  int selftest_step = 0; // 0 configurar, 1 audit OK, 2 audit BAD, 3 fin
+  void selftest_tick();
+#endif
 
   bool request_sta(const UpstreamConfig &);
   void restore();
