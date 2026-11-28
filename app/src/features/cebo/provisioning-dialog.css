@@ -1,0 +1,31 @@
+.provisioning-dialog {
+  box-sizing: border-box;
+  width: min(32rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  margin: auto;
+  overflow: auto;
+  border: 1px solid var(--border, #64748b);
+  border-radius: 1rem;
+  padding: 1.25rem;
+  background: var(--panel, Canvas);
+  color: var(--text, CanvasText);
+}
+
+.provisioning-dialog::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+
+.provisioning-dialog input {
+  min-width: 0;
+  width: 100%;
+}
+
+.provisioning-dialog > p + p,
+.provisioning-dialog > form,
+.provisioning-dialog > p + button {
+  margin-top: 0.75rem;
+}
+
+.provisioning-dialog .card-actions {
+  flex-wrap: wrap;
+}

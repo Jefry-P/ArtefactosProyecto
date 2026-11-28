@@ -29,26 +29,26 @@ En Windows usar variables/rutas de su instalación y `app\android\gradlew.bat as
 
 ## Conexión LAN sin certificados
 
-Instalar el APK en el teléfono real. Preparar el [broker](../broker/README.md) sin cuentas y usar la IP LAN del PC: `ws://192.168.1.10:9001/mqtt` (ejemplo). No usar localhost desde teléfono; no instalar CA ni configurar SAN/DNS/router. PC, teléfono y ESP32 deben poder comunicarse en la red de confianza autorizada. El firewall local debe permitir Docker/puertos1883 y9001. Una Wi-Fi con aislamiento de clientes requiere otra red o un punto de acceso disponible.
+Instalar el APK en el teléfono real y preparar el [broker](../broker/README.md) sin cuentas. El firmware compatible puede buscar el broker anunciado en la LAN. Para introducir un destino manual, usar su URI TCP, por ejemplo `mqtt://192.168.1.10:1883`. El PC y el ESP32 deben poder comunicarse en una red autorizada. Una Wi-Fi con aislamiento de clientes puede impedir esta conexión.
 
-Capacitor sirve los assets empaquetados desde `http://localhost`; no carga un sitio remoto. Android permite tráfico sin cifrar para el broker configurado y mantiene CA del sistema para HTTPS. `allowMixedContent` permanece deshabilitado: el origen local HTTP evita contenido mixto para WS. Los controles BLE nativos siguen protegidos. Web de desarrollo: abrir Vite por HTTP; una página alojada por HTTPS puede bloquear WS y no es el despliegue de este MVP.
+Capacitor sirve los assets desde `http://localhost` y la app controla el nodo por BLE protegido. El transporte WS permanece disponible para integración y pruebas locales.
 
 ## Flujo BLE real (pendiente de verificación física)
 
 1. Arrancar el ESP32 con OLED y botón configurados; mantener3 s para abrir ventana120 s. Sin OLED no debe permitirse pairing nuevo salvo el modo serie temporal explícito de pruebas P1 documentado al final.
 2. Pulsar **Buscar y conectar BLE**. La app pide permisos Android, comprueba Bluetooth, filtra el UUID de servicio compartido v1/v2 y crea bond si falta. Introducir el passkey OLED en el diálogo del sistema. Firmware exige LE Secure Connections/MITM: un bond por sí solo no demuestra seguridad; comprobar nivel real en firmware al hacer el recorrido.
 3. La app lee metadatos protegidos, suscribe indicaciones y solicita get_state/read_events. Escribe con respuesta y framing MTU23; no requiere negociar MTU grande. Limpia ensamblados al desconectar/expirar10 s y serializa mensajes completos.
-4. Consultar estado y sincronizar hora UTC por BLE si se desean fechas UTC. Enviar únicamente SSID, contraseña Wi-Fi y URI `mqtt://IP-DEL-PC:1883` en **Conectividad del dispositivo**. Todo el mensaje debe caber2048 bytes. El campo de contraseña se limpia al enviar y todo el formulario se restablece al terminar, incluso si falla. El firmware actual persiste la configuración autorizada en NVS después de validarla; la app mantiene los datos privados del formulario solo en RAM. MQTT conecta también con UTC desconocido; la app puede sincronizar hora para las fechas de eventos. Ver [política de persistencia y USB](../docs/persistence-policy.md).
+4. Consultar estado y sincronizar hora UTC por BLE si se desean fechas UTC. Abrir **Configurar conectividad** en General o elegir Cebo. El diálogo ofrece **Continuar a Cebo** si el nodo ya guardó los datos, o **Pasar a Reposo** si debe detener el perfil actual para configurar. En Reposo, guardar el SSID y la contraseña de una red autorizada. En un nodo compatible sin configuración previa, la opción predeterminada es **Buscar automáticamente**. Para un nodo antiguo o un destino manual, escribir la URI `mqtt://IP-DEL-PC:1883`. La app limpia la contraseña y la URI al enviar y descarta los campos al cerrar. El firmware confirma el guardado después de validarlo y persistirlo en NVS. Ver [política de persistencia y USB](../docs/persistence-policy.md).
 5. Elegir solo un perfil anunciado como disponible: la base v1 prepara recursos sin implementar detectores ni HTTP/Telnet; un nodo v2 anuncia sus capacidades y estado funcional real. Observar ACK applied y estado/revisión; accepted no significa aplicado. Escudo detiene asociación/MQTT y conserva BLE de control; su captura y detectores dependen del firmware instalado, no del botón de cambio de perfil.
 6. Ante permisos denegados/Bluetooth apagado, la app muestra instrucciones de permisos/ventana/OLED; habilitarlos desde ajustes y volver a conectar. Ante interrupción, consultar estado por el canal autorizado disponible; no reenviar automáticamente órdenes vencidas ni simular éxito.
 
-## Flujo WS
+## Cebo y MQTT
 
-Introducir únicamente endpoint `ws://IP-DEL-PC:9001/mqtt` e ID del nodo. No hay login, usuario, contraseña MQTT o rol. Cualquier cliente con acceso al broker puede leer/publicar; el ID sirve para enrutar, no autoriza.
+Al abrir la pestaña Cebo, pedir el perfil en General o recibir un intento físico durante la sesión BLE, se abre el diálogo de conectividad. Un intento físico sin registro válido conserva el perfil actual. El usuario puede guardar la configuración y luego confirmar que desea continuar a Cebo. Cancelar cierra el diálogo y deja de esperar operaciones ya enviadas.
 
-Un estado retenido aislado se muestra antiguo. Esperar el state vivo periódico del nodo (5 s) antes de ordenar; 15 s sin actualización o sin canal marca estado antiguo. Para configurar/red/hora se exige BLE. Al reconectar se obtiene snapshot y se puede **Recuperar por cursor** cuando el modo y canal lo permiten. Tras una desconexión WS, volver a conectar usando endpoint e ID del nodo; no hay cola offline de órdenes.
+Cebo muestra el progreso de la búsqueda y confirma la conexión al recibir el estado MQTT del nodo. Si falla, **Reintentar búsqueda MQTT** envía una orden BLE y **Introducir URI MQTT manual** abre el aprovisionamiento. Pasar a Reposo libera la sesión MQTT activa y conserva la configuración guardada hasta que se confirme otra.
 
-No confirmar aplicación por PUBACK o por resolución de publishAsync. El store conserva resultados sanitizados de32 órdenes y reconcilia por ack o state/last_command_id/revisión, incluso si el canal cambia. Un comando de boot anterior permanece sin confirmar tras reboot. Configurar un perfil preparado no implica detector/honeypot disponible.
+El adaptador WS usado por los checks de integración conserva endpoint e ID del nodo como parámetros, por ejemplo `ws://127.0.0.1:9001/mqtt`. El estado retenido aislado se muestra antiguo. El store reconcilia la aplicación de una orden por ACK o estado y revisión, incluso si el canal cambia.
 
 ## Versiones, capacidades y uso por las pantallas
 
@@ -58,7 +58,9 @@ MQTT suscribe `sentinel/v{1,2}/nodes/<id>/{state,availability,metrics,events,ack
 
 La navegación General/Escudo/Sanitizador/Cebo usa `modeAvailable`; cada módulo muestra el estado confirmado del mismo arranque y sus capacidades. Un nodo v1 conserva los controles de recursos de base, sin presentar módulos v2 como funcionales. Un módulo ausente queda no disponible. La pantalla Escudo ya implementa su catálogo, gráficos y controles. Sanitizador y Cebo conservan sus entregas específicas de P4.
 
-Para esas pantallas, reutilizar `send(NodeRequest, canal?)`, `recover`, `nodeStore` y `eventSummary`; no crear transportes o formatos nuevos. `send` selecciona codec y revisa capacidades/canal; devolver un ID indica entrega pendiente, nunca éxito. Las operaciones `escudo.*`, `sanitizador.*`, `configure_connectivity` y `set_time` requieren BLE protegido. El estado mantiene solo correlación pública; las configuraciones privadas no conservan argumentos en el historial. Los resultados ACK tipados se correlacionan con la operación original: solo `kind:events` completa una página. Métricas de arranques anteriores no reemplazan las actuales.
+La app habilita la activación de Cebo cuando el estado v2 en vivo confirma que el nodo tiene conectividad aprovisionada. **MQTT en nodo** muestra por separado la conexión al broker.
+
+Para esas pantallas, reutilizar `send(NodeRequest, canal?)`, `recover`, `nodeStore` y `eventSummary`. `send` selecciona el codec y revisa capacidades y canal. Devolver un ID indica entrega pendiente. Las operaciones `escudo.*`, `sanitizador.*`, `configure_connectivity`, `set_time` y `cebo.retry_mqtt` requieren BLE protegido. El estado mantiene solo correlación pública y excluye los argumentos de configuraciones privadas. Los resultados ACK tipados se correlacionan con la operación original. Solo `kind:events` completa una página. Métricas de arranques anteriores no reemplazan las actuales.
 
 ## Historial y pruebas
 

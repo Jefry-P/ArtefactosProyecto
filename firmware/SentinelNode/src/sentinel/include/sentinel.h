@@ -10,9 +10,7 @@ enum class Kind {
   BleDown,
   WifiUp,
   WifiDown,
-  MqttUp,
-  MqttDown,
-  MqttError
+  WifiLostIp
 };
 struct Signal {
   Kind kind;
@@ -28,6 +26,7 @@ bool submit(Channel channel, const char *json, size_t n, bool authorized,
 bool metadata(char *out, size_t capacity);
 bool ble_init();
 bool ble_send(const char *json, size_t n, uint32_t session = 0);
+bool ble_output_ready();
 void ble_window(uint64_t deadline);
 uint64_t ble_deadline();
 void ble_passkey(uint16_t connection, uint32_t value, bool displayed);

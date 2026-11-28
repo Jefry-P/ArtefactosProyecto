@@ -43,6 +43,7 @@ const url = (httpsOnly=true) => str(256,1,{format:'uri',pattern:`^${httpsOnly?'h
 const cursor = add('V2CatalogCursor',str(128,1,{pattern:'^[A-Za-z0-9._:~-]+(?![\\s\\S])'}));
 const page = add('V2PageRequest',obj({after:nullable(cursor),limit:integer(4,1)}));
 const link = add('V2LinkState',en('disconnected','connecting','connected','error'));
+const mqttDiscovery = add('V2MqttDiscovery',en('manual','idle','searching','found','failed'));
 const capture = add('V2CaptureStatus',en('stopped','starting','running','paused','error'));
 const detector = add('V2Detector',en('deauth_burst','suspicious_disconnect','evil_twin','karma_indication'));
 const suspicion = add('V2Suspicion',en('informational','medium','high'));
@@ -91,7 +92,7 @@ defs.V2SanitizadorModule.allOf=[{if:{properties:{gateway_status:{const:'running'
 defs.V2EscudoModule.allOf=[{if:{properties:{capture_status:en('starting','running','paused')}},then:{properties:{target}}}];
 const stateBase = {phase:en('idle','transitioning','ready','error'),revision:N,last_command_id:nullable(ID),transport:obj({ble:en('stopped','advertising','connected'),wifi:link,mqtt:link}),peripherals:obj({oled:bool,button:bool}),capabilities,error:nullable(error)};
 const state = add('V2StatePayload',union(...Object.entries(modules).map(([p,module])=>{
- const branch=obj({...stateBase,profile:{const:p},module});
+ const branch=obj({...stateBase,profile:{const:p},module,connectivity_configured:bool,mqtt_discovery:mqttDiscovery,cebo_button:{const:true}},['connectivity_configured','mqtt_discovery','cebo_button']);
  if(p==='escudo') branch.properties.transport=obj({ble:en('stopped','advertising','connected'),wifi:{const:'disconnected'},mqtt:{const:'disconnected'}});
  const runningCapability = (field,cap,values=['running']) => ({if:{properties:{module:{type:'object',properties:{[field]:en(...values)},required:[field]}}},then:{properties:{capabilities:{type:'object',properties:{[cap]:{const:true}},required:[cap]}}}});
  if(p==='escudo') branch.allOf=[runningCapability('capture_status','capture',['starting','running','paused'])];
@@ -127,6 +128,7 @@ const connectivityArgs = JSON.parse(await (await import('node:fs/promises')).rea
 // Reuse the v1 argument shape while giving only its v2 copy strict end anchors.
 // In JavaScript, $ can also match just before a final line terminator.
 for (const field of Object.values(connectivityArgs.properties)) if (field.pattern?.endsWith('$')) field.pattern=field.pattern.slice(0,-1)+'(?![\\s\\S])';
+connectivityArgs.required = connectivityArgs.required.filter(key => key !== 'mqtt_uri');
 const operations = {
  get_state:obj({}),set_mode:obj({mode:profile}),configure_connectivity:connectivityArgs,set_time:obj({timestamp:utc}),read_events:obj({after_cursor:N,limit:integer(8,1)}),
  'escudo.scan':obj({}),'escudo.networks':page,'escudo.select_target':target,'escudo.capture_start':obj({}),'escudo.capture_stop':obj({}),
@@ -136,7 +138,7 @@ const operations = {
  'sanitizador.audit':obj({dns_name:domain,https_url:url(),portal_url:url(false)}),'sanitizador.audit_result':obj({job_id:ID}),
  'sanitizador.gateway_start':obj({}),'sanitizador.gateway_stop':obj({}),'sanitizador.clients':page,
  'sanitizador.rules.put':rule,'sanitizador.rules.remove':obj({rule_id:ruleId}),'sanitizador.rules.list':page,
- 'cebo.start':obj({}),'cebo.stop':obj({}),'cebo.configure':obj({http_enabled:{const:true},telnet_enabled:{const:true},max_connections:integer(6,1),idle_timeout_ms:integer(60000,1000)}),'cebo.stats':obj({})
+ 'cebo.start':obj({}),'cebo.stop':obj({}),'cebo.configure':obj({http_enabled:{const:true},telnet_enabled:{const:true},max_connections:integer(6,1),idle_timeout_ms:integer(60000,1000)}),'cebo.stats':obj({}),'cebo.retry_mqtt':obj({})
 };
 add('V2CommandRequest',union(...Object.entries(operations).map(([operation,args])=>obj({operation:{const:operation},args}))));
 const commandCommon = {command_id:ID,target_boot_id:ID,expected_revision:N,expires_at_uptime_ms:N};

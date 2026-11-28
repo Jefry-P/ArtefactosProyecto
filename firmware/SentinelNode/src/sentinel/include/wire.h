@@ -17,7 +17,9 @@ cJSON *event_payload(uint64_t cursor, const char *name, Profile,
                      const char *code);
 cJSON *module_state_payload(const Runtime &, const ModuleSupervisor &,
                             const char *ble, const char *wifi, const char *mqtt,
-                            bool oled, bool button, bool journal);
+                            bool oled, bool button, bool journal,
+                            bool cebo_button = false,
+                            const char *mqtt_discovery = nullptr);
 cJSON *module_ack_payload(const Result &, const char *status);
 cJSON *module_event_payload(uint64_t, const char *, Profile, const char *code,
                             const char *details, const char *severity = "info",

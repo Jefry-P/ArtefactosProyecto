@@ -4,15 +4,13 @@
 #include "esp_netif.h"
 #include "esp_wifi.h"
 #include "http_parser.h"
+#include "include/mqtt_diagnostics.h"
 #include "include/sentinel.h"
-#include <algorithm>
-#include <atomic>
 #include <cstdio>
 #include <cstring>
 namespace sentinel {
 static char command_topic[160];
 static Network *radio_owner = nullptr;
-static std::atomic<bool> reported_online{false}, reported_error{false};
 static_assert(MqttTransport::MaxPayload == MaxMessage);
 static void wifi_event(void *, esp_event_base_t base, int32_t id, void *data) {
   if (radio_owner &&
@@ -61,11 +59,8 @@ static void wifi_event(void *, esp_event_base_t base, int32_t id, void *data) {
   }
   if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED)
     post({Kind::WifiDown});
-}
-static void mqtt_status(bool connected, bool error) {
-  reported_error = error;
-  reported_online = connected;
-  post({connected ? Kind::MqttUp : error ? Kind::MqttError : Kind::MqttDown});
+  if (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP)
+    post({Kind::WifiLostIp});
 }
 static void mqtt_message(const char *data, size_t n, bool retained) {
   // The library preserves RETAIN on both initial and live publications.
@@ -75,6 +70,10 @@ static void mqtt_message(const char *data, size_t n, bool retained) {
 bool Network::init(const char *id) {
   if (initialized)
     return !strcmp(device, id);
+  // Leer el registro es independiente de inicializar la radio o asociarse.
+  auto restored = load_connectivity(config);
+  configured = restored == ConnectivityLoad::Loaded;
+  persistence_error = restored == ConnectivityLoad::Error;
   snprintf(device, sizeof(device), "%s", id);
   snprintf(client_id, sizeof(client_id), "node-%s", id);
   snprintf(prefix, sizeof(prefix), "sentinel/v2/nodes/%s/", id);
@@ -103,6 +102,8 @@ bool Network::init(const char *id) {
   if (esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event,
                                  nullptr) != ESP_OK ||
       esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event,
+                                 nullptr) != ESP_OK ||
+      esp_event_handler_register(IP_EVENT, IP_EVENT_STA_LOST_IP, wifi_event,
                                  nullptr) != ESP_OK)
     return false;
   // Application emits sanitized state/errors. Library diagnostics never print
@@ -111,10 +112,6 @@ bool Network::init(const char *id) {
   esp_log_level_set("mqtt_client", ESP_LOG_NONE);
   esp_log_level_set("esp-tls", ESP_LOG_NONE);
   esp_log_level_set("transport_base", ESP_LOG_NONE);
-  auto restored = load_connectivity(config);
-  configured = restored == ConnectivityLoad::Loaded;
-  persistence_error = restored == ConnectivityLoad::Error;
-  // Recovery never starts STA, chooses a profile or makes old UTC trustworthy.
   initialized = true;
   return true;
 }
@@ -135,29 +132,58 @@ const char *Network::configure(const cJSON *args) {
     return "resource_error";
   }
   persistence_error = false;
-  bool restart = sta;
-  auto saved_owner = owner;
-  if (!stop_network())
+  const bool restart = owner == Profile::Cebo;
+  if (restart && !stop_network())
     return "resource_error";
   wipe(&config, sizeof(config));
   config = candidate;
   configured = true;
-  owner = saved_owner;
-  return restart && !start_cebo() ? "resource_error" : nullptr;
+  if (!restart)
+    return nullptr;
+  owner = Profile::Cebo;
+  return start_cebo() ? nullptr : "resource_error";
+}
+void Network::cancel_mqtt() {
+  discovery.cancel();
+  discovery_state = DiscoveryState::Idle;
+  online = false;
+  mqtt_state = "disconnected";
+  next_mqtt = 0;
+  mqtt_backoff = 1;
+  transport.request_stop();
+}
+const char *Network::retry_mqtt() {
+  if (owner != Profile::Cebo || !configured || !sta || releasing)
+    return "invalid_state";
+  cancel_mqtt();
+  return nullptr;
+}
+const char *Network::mqtt_discovery_state() const {
+  if (!config.automatic())
+    return "manual";
+  switch (discovery_state) {
+  case DiscoveryState::Searching:
+    return "searching";
+  case DiscoveryState::Found:
+    return "found";
+  case DiscoveryState::Failed:
+    return "failed";
+  case DiscoveryState::Idle:
+    return "idle";
+  }
+  return "idle";
 }
 bool Network::stop_network() {
+  releasing = true;
   if (napt_active && !napt(false))
     return false;
   ingress.close();
   if (promiscuous && esp_wifi_set_promiscuous(false) != ESP_OK)
     return false;
   promiscuous = false;
-  online = false;
-  ip = false;
-  mqtt_state = "disconnected";
+  ip = 0;
   wifi_state = "disconnected";
-  reported_online = false;
-  transport.request_stop();
+  cancel_mqtt();
   if (!transport.stopped())
     return false;
   if (sta) {
@@ -179,6 +205,7 @@ bool Network::stop_network() {
     return false;
   next_wifi = next_mqtt = 0;
   wifi_backoff = mqtt_backoff = 1;
+  releasing = false;
   return true;
 }
 bool Network::network_released() const {
@@ -193,13 +220,8 @@ bool Network::network_released() const {
          dhcp != ESP_NETIF_DHCP_STARTED;
 }
 bool Network::start_cebo() {
-  if (!initialized || !network_released())
+  if (!configured || !initialized || !network_released())
     return false;
-  if (!configured) {
-    wifi_state = "disconnected";
-    mqtt_state = "disconnected";
-    return true;
-  }
   wifi_config_t cfg = {};
   memcpy(cfg.sta.ssid, config.ssid, strlen(config.ssid));
   memcpy(cfg.sta.password, config.wifi_password, strlen(config.wifi_password));
@@ -220,92 +242,135 @@ bool Network::start_cebo() {
   return true;
 }
 void Network::wifi_up() {
-  if (!associating)
-    return;
+  if (associating && !releasing)
+    refresh_station_ip();
+}
+bool Network::refresh_station_ip() {
   wifi_ap_record_t ap = {};
-  if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK)
-    return;
-  ip = true;
+  esp_netif_ip_info_t info = {};
+  if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK ||
+      esp_netif_get_ip_info(sta_handle, &info) != ESP_OK ||
+      !info.ip.addr)
+    return false;
+  if (info.ip.addr == ip)
+    return true;
+  if (ip && owner == Profile::Cebo)
+    cancel_mqtt();
+  ip = info.ip.addr;
   wifi_state = "connected";
   wifi_backoff = 1;
   next_wifi = 0;
-  next_mqtt = monotonic_ms();
+  next_mqtt = 0;
+  return true;
 }
 void Network::wifi_down() {
-  if (!associating)
+  if (!associating || releasing)
     return;
-  ip = false;
-  online = false;
+  ip = 0;
   wifi_state = "error";
-  mqtt_state = "disconnected";
+  if (owner == Profile::Cebo)
+    cancel_mqtt();
   next_wifi = monotonic_ms() + wifi_backoff * 1000;
   wifi_backoff = wifi_backoff < 16 ? wifi_backoff * 2 : 30;
 }
-void Network::mqtt_up() {
-  if (!sta || !ip || !transport.connected() || !reported_online)
-    return;
-  online = true;
-  mqtt_state = "connected";
-  mqtt_backoff = 1;
-  // Subscription and broker ACK were completed by the I/O worker already.
-  publish("availability", "online", 6, 1, true);
+void Network::wifi_lost_ip() {
+  if (owner == Profile::Cebo && ip && !releasing && !refresh_station_ip())
+    wifi_down();
 }
-void Network::mqtt_down(bool error) {
-  if (!sta || reported_online)
-    return;
+void Network::mqtt_failed(uint64_t now) {
   online = false;
-  mqtt_state = error ? "error" : "disconnected";
-  next_mqtt = monotonic_ms() + mqtt_backoff * 1000;
+  mqtt_state = "error";
+  if (config.automatic())
+    discovery_state = DiscoveryState::Failed;
+  next_mqtt = now + mqtt_backoff * 1000;
   mqtt_backoff = mqtt_backoff < 16 ? mqtt_backoff * 2 : 30;
 }
 void Network::tick(uint64_t now, bool /*time_valid*/) {
-  if (!associating)
-    return;
-  if (reported_online && !online)
-    mqtt_up();
-  if (!reported_online &&
-      (online || (transport.stopped() && !strcmp(mqtt_state, "connecting"))))
-    mqtt_down(reported_error);
-  if (!ip) {
-    auto netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-    esp_netif_ip_info_t info = {};
-    wifi_ap_record_t ap = {};
-    if (netif && esp_wifi_sta_get_ap_info(&ap) == ESP_OK &&
-        esp_netif_get_ip_info(netif, &info) == ESP_OK && info.ip.addr)
-      wifi_up();
+  if (associating && !ip && !releasing) {
+    wifi_up();
+    if (!ip && now >= next_wifi) {
+      if (esp_wifi_connect() != ESP_OK)
+        wifi_state = "error";
+      next_wifi = now + wifi_backoff * 1000;
+      wifi_backoff = wifi_backoff < 16 ? wifi_backoff * 2 : 30;
+    }
   }
-  if (!ip && now >= next_wifi) {
-    if (esp_wifi_connect() != ESP_OK)
-      wifi_state = "error";
-    next_wifi = now + wifi_backoff * 1000;
-    wifi_backoff = wifi_backoff < 16 ? wifi_backoff * 2 : 30;
+  tick_mqtt(now);
+}
+void Network::tick_mqtt(uint64_t now) {
+  MqttDiscovery::Endpoint endpoint;
+  const bool finished = discovery.poll(sta_handle, endpoint);
+  if (!ip || releasing || owner != Profile::Cebo || !configured)
+    return;
+
+  if (online || !strcmp(mqtt_state, "connecting")) {
+    if (transport.connected()) {
+      if (!online) {
+        online = true;
+        mqtt_state = "connected";
+        mqtt_backoff = 1;
+        // The worker has received CONNACK and a successful SUBACK.
+        publish("availability", "online", 6, 1, true);
+      }
+    } else if (online || transport.stopped())
+      mqtt_failed(now);
+    return;
   }
-  if (!ip || online || owner != Profile::Cebo || !configured)
+  if (now < next_mqtt || !transport.stopped())
     return;
-  if (now < next_mqtt)
-    return;
-  if (!transport.stopped())
-    return;
+
   MqttTransport::Config cfg;
-  http_parser_url parsed = {};
-  if (http_parser_parse_url(config.uri, strlen(config.uri), 0, &parsed) != 0 ||
-      !(parsed.field_set & (1 << UF_HOST)) ||
-      parsed.field_data[UF_HOST].len >= sizeof(cfg.host)) {
-    mqtt_down(true);
-    return;
+  if (config.automatic()) {
+    if (discovery.pending())
+      return;
+    if (discovery_state != DiscoveryState::Searching) {
+      if (discovery.start()) {
+        discovery_state = DiscoveryState::Searching;
+        mqtt_state = "disconnected";
+      } else {
+        mqtt_test_failure("discovery", ESP_FAIL);
+        mqtt_failed(now);
+      }
+      return;
+    }
+    if (!finished || !endpoint.host[0]) {
+      mqtt_test_failure("discovery", ESP_FAIL);
+      mqtt_failed(now);
+      return;
+    }
+    // Reject a result that raced a lost/changed lease even if the radio
+    // event is still queued. A changed lease schedules another PTR query.
+    if (!refresh_station_ip()) {
+      wifi_down();
+      return;
+    }
+    if (discovery_state != DiscoveryState::Searching)
+      return;
+    discovery_state = DiscoveryState::Found;
+    memcpy(cfg.host, endpoint.host, sizeof(endpoint.host));
+    cfg.port = endpoint.port;
+  } else {
+    http_parser_url parsed = {};
+    if (http_parser_parse_url(config.uri, strlen(config.uri), 0, &parsed) != 0 ||
+        !(parsed.field_set & (1 << UF_HOST)) ||
+        parsed.field_data[UF_HOST].len >= sizeof(cfg.host)) {
+      mqtt_test_failure("uri", ESP_ERR_INVALID_ARG);
+      mqtt_failed(now);
+      return;
+    }
+    memcpy(cfg.host, config.uri + parsed.field_data[UF_HOST].off,
+           parsed.field_data[UF_HOST].len);
+    cfg.port = parsed.field_set & (1 << UF_PORT) ? parsed.port : 1883;
   }
-  memcpy(cfg.host, config.uri + parsed.field_data[UF_HOST].off,
-         parsed.field_data[UF_HOST].len);
-  cfg.port = parsed.field_set & (1 << UF_PORT) ? parsed.port : 1883;
   snprintf(cfg.client_id, sizeof(cfg.client_id), "%s", client_id);
   snprintf(cfg.commands, sizeof(cfg.commands), "%s", command_topic);
   snprintf(cfg.availability, sizeof(cfg.availability), "%s", will_topic);
-  bool started =
-      transport.init(mqtt_status, mqtt_message) && transport.start(cfg);
+  bool started = transport.init(nullptr, mqtt_message) && transport.start(cfg);
   wipe(&cfg, sizeof(cfg));
-  mqtt_state = started ? "connecting" : "error";
-  next_mqtt = now + mqtt_backoff * 1000;
-  mqtt_backoff = mqtt_backoff < 16 ? mqtt_backoff * 2 : 30;
+  if (started)
+    mqtt_state = "connecting";
+  else
+    mqtt_failed(now);
 }
 bool Network::publish(const char *suffix, const char *data, size_t n, int qos,
                       bool retain) {
@@ -356,7 +421,7 @@ bool Network::poll(RadioEvent &e) {
   return radio_queue && xQueueReceive(radio_queue, &e, 0) == pdTRUE;
 }
 bool Network::start_profile(Profile p) {
-  if (!initialized || !network_released())
+  if ((p == Profile::Cebo && !configured) || !initialized || !network_released())
     return false;
   owner = p;
   if (p == Profile::Idle)
@@ -471,7 +536,7 @@ bool Network::configure_upstream(const UpstreamConfig &cfg) {
   if (!sta && esp_wifi_start() != ESP_OK)
     return false;
   sta = associating = true;
-  ip = false;
+  ip = 0;
   wifi_state = "connecting";
   next_wifi = monotonic_ms();
   return true;

@@ -1,4 +1,6 @@
 #pragma once
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include <cstddef>
 #include <cstdint>
 namespace sentinel {
@@ -23,6 +25,10 @@ public:
                bool retained);
 
 private:
+  // The sole Network owner is static. Budget the internal task stack at link time.
+  static constexpr size_t StackBytes = 8192;
+  alignas(portBYTE_ALIGNMENT) StackType_t worker_stack[StackBytes / sizeof(StackType_t)];
+  StaticTask_t worker_control;
   struct Impl;
   Impl *impl = nullptr; // Process lifetime, like the central Network owner.
 };

@@ -9,41 +9,112 @@ import {createNodeStore} from '../src/store';
 import {createEscudoSession,ssidLabel,detections} from '../src/features/escudo/model';
 import type {NodeCommand,NodeMessage} from '../src/protocol';
 const fixture=(path:string)=>decodeAnyMessage(readFileSync(new URL(`../../contracts/fixtures/v2/${path}.valid.json`,import.meta.url),'utf8'));
-function setup(){
+function setup(initialScan:'complete'|'idle'='complete'){
  const state=fixture('states/escudo');if(state.type!=='state'||state.version!==2)throw Error();
  state.payload.capabilities.capture=true;
+ if(initialScan==='idle'){state.payload.module.scan_status='idle';state.payload.module.scan_id=null;}
  const store=createNodeStore();store.getState().select(state.device_id);store.getState().setLink('ble','connected');store.getState().receive(state,'ble',false,100);
  const meta={version:2 as const,device_id:state.device_id,boot_id:state.boot_id,revision:state.payload.revision,uptime_ms:2000,max_message_bytes:2048},sent:NodeCommand[]=[];
  const controller=new NodeController(store,new EventJournal('escudo-'+crypto.randomUUID()),()=>({ble:{channel:'ble',async connect(){return meta;},async readMetadata(){return meta;},startPolling(){},async send(m){sent.push(m);},async disconnect(){}},mqtt:{channel:'mqtt',async connect(){},async send(){assert.fail('Escudo must use BLE');},async disconnect(){}}}),()=>100);
  const session=createEscudoSession(controller);const stop=session.start();
- function ack(id:string){const a=fixture('acks/escudo.networks') as V2AckMessage;a.payload.command_id=id;return a;}
- return {state,store,controller,meta,sent,session,stop,ack};
+ function ack(id:string){const a=fixture('acks/escudo.networks') as V2AckMessage;a.payload.command_id=id;a.payload.revision=meta.revision;return a;}
+ async function publish(scan_status:typeof state.payload.module.scan_status,scan_id:string|null){
+  state.payload.module.scan_status=scan_status;state.payload.module.scan_id=scan_id;
+  state.payload.revision=++meta.revision;state.uptime_ms=++meta.uptime_ms;
+  await controller.receive(state,'ble');
+ }
+ const latest=(op:string)=>sent.findLast(command=>command.payload.operation===op)!.payload.command_id;
+ return {state,store,controller,meta,sent,session,stop,ack,publish,latest};
 }
-test('catalog pages use matching ACK/scan/cursor and never infer malicious duplicate SSIDs',async()=>{
+const settle=()=>new Promise<void>(resolve=>setImmediate(resolve));
+
+test('one scan stays busy through old polls, ACK, running state and automatic first page',async()=>{
+ const x=setup('idle'),changes:boolean[]=[];
+ const off=x.session.view.subscribe((current,previous)=>{if(current.scanning!==previous.scanning)changes.push(current.scanning);});
+ try{
+ x.session.scanNetworks();x.session.scanNetworks();
+ assert.equal(x.session.view.getState().scanning,true);
+ await settle();
+ const id=x.latest('escudo.scan');
+ assert.equal(x.sent.filter(c=>c.payload.operation==='escudo.scan').length,1);
+ const a=x.ack(id);a.payload.result={kind:'job',job_id:id};await x.controller.receive(a,'ble');
+ await x.publish('complete','previous-scan');
+ assert.equal(x.session.view.getState().scanning,true);
+ assert.equal(x.sent.filter(c=>c.payload.operation==='escudo.networks').length,0);
+ await x.publish('running',id);
+ assert.equal(x.session.view.getState().scanning,true);
+ x.store.getState().setLink('ble','disconnected');x.store.getState().setLink('ble','connected');
+ assert.equal(x.session.view.getState().scanning,true);
+ await x.publish('complete',id);await settle();
+ assert.equal(x.session.view.getState().scanning,true);
+ const page=x.ack(x.latest('escudo.networks'));
+ if(page.payload.result?.kind!=='escudo.networks')throw Error();
+ page.payload.result.scan_id=id;await x.controller.receive(page,'ble');
+ assert.equal(x.session.view.getState().scanning,false);
+ assert.equal(x.session.view.getState().loaded,true);
+ assert.equal(x.session.view.getState().scanId,id);
+ assert.deepEqual(changes,[true,false]);
+ }finally{off();x.stop();}
+});
+
+test('catalog pages use matching ACK/scan/cursor and deduplicate BSSIDs',async()=>{
  const x=setup();try{
- const id=await x.controller.send({operation:'escudo.networks',args:{after:null,limit:4}},'ble');
+ await settle();const id=x.latest('escudo.networks');
  const bad=x.ack('unknown');await x.controller.receive(bad,'ble');assert.equal(x.session.view.getState().loaded,false);
  const a=x.ack(id);if(a.payload.result?.kind!=='escudo.networks')throw Error();a.payload.result.more=true;a.payload.result.next='page-2';
  await x.controller.receive(a,'ble');assert.equal(x.session.view.getState().networks.length,1);
- const id2=await x.controller.send({operation:'escudo.networks',args:{after:'page-2',limit:4}},'ble');
- const b=x.ack(id2);if(b.payload.result?.kind!=='escudo.networks')throw Error();b.payload.result.networks[0].bssid='02:00:00:00:00:02';
+ x.session.loadMore();x.session.loadMore();await settle();
+ assert.equal(x.session.view.getState().loadingMore,true);
+ assert.equal(x.sent.filter(c=>c.payload.operation==='escudo.networks').length,2);
+ const id2=x.latest('escudo.networks');
+ const b=x.ack(id2);if(b.payload.result?.kind!=='escudo.networks')throw Error();
+ b.payload.result.networks.push({...b.payload.result.networks[0],bssid:'02:00:00:00:00:02'});
  await x.controller.receive(b,'ble');await x.controller.receive(b,'ble');assert.equal(x.session.view.getState().networks.length,2);assert.equal(x.session.view.getState().next,null);
  const benign=fixture('events/escudo.same-ssid-benign');await x.controller.receive(benign,'ble');assert.equal(detections(x.store.getState().events).length,0);
  }finally{x.stop();}
 });
-test('late catalog across disconnect, other scan, wrong channel and rejected ACK are not shown',async()=>{
+test('pagination resumes after a fresh BLE state while old ACKs and other catalogs are ignored',async()=>{
  const x=setup();try{
- const id=await x.controller.send({operation:'escudo.networks',args:{after:null,limit:4}},'ble');
+ await settle();
+ const first=x.ack(x.latest('escudo.networks'));if(first.payload.result?.kind!=='escudo.networks')throw Error();
+ first.payload.result.more=true;first.payload.result.next='page-2';await x.controller.receive(first,'ble');
+ x.session.loadMore();await settle();
+ const id=x.latest('escudo.networks');
  x.store.getState().setLink('ble','disconnected');x.store.getState().setLink('ble','connected');
- await x.controller.receive(x.ack(id),'ble');assert.equal(x.session.view.getState().loaded,false);
- const id2=await x.controller.send({operation:'escudo.networks',args:{after:null,limit:4}},'ble');
+ await x.controller.receive(x.ack(id),'ble');assert.equal(x.session.view.getState().next,'page-2');
+ assert.equal(x.sent.filter(c=>c.payload.operation==='escudo.networks').length,2);
+ await x.publish('complete','scan-example');await settle();
+ const id2=x.latest('escudo.networks');
+ assert.notEqual(id,id2);
+ assert.equal(x.session.view.getState().networks.length,1);
+ assert.equal(x.session.view.getState().next,'page-2');
+ await x.controller.receive(x.ack(id2),'mqtt');assert.equal(x.session.view.getState().loadingMore,true);
  const other=x.ack(id2);if(other.payload.result?.kind!=='escudo.networks')throw Error();other.payload.result.scan_id='other-scan';
- await x.controller.receive(other,'ble');assert.equal(x.session.view.getState().loaded,false);
- const id3=await x.controller.send({operation:'escudo.networks',args:{after:null,limit:4}},'ble');
- await x.controller.receive(x.ack(id3),'mqtt');assert.equal(x.session.view.getState().loaded,false);
- const id4=await x.controller.send({operation:'escudo.networks',args:{after:null,limit:4}},'ble');
- const rejected=x.ack(id4);rejected.payload.status='rejected';rejected.payload.error='busy';rejected.payload.result=null;
- await x.controller.receive(rejected,'ble');assert.equal(x.session.view.getState().loaded,false);assert.equal(x.store.getState().commands.at(-1)?.status,'rejected');
+ await x.controller.receive(other,'ble');assert.equal(x.session.view.getState().loadingMore,true);
+ await x.controller.receive(x.ack(id2),'ble');assert.equal(x.session.view.getState().next,null);
+ }finally{x.stop();}
+});
+test('timeouts and rejection clear the local loader, and late page replies do not revive it',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const x=setup('idle');try{
+ x.session.scanNetworks();await settle();
+ const rejected=x.ack(x.latest('escudo.scan'));
+ rejected.payload.status='rejected';rejected.payload.error='busy';rejected.payload.result=null;
+ await x.controller.receive(rejected,'ble');
+ assert.equal(x.session.view.getState().scanning,false);
+ assert.match(x.session.view.getState().error!,/rechazó el escaneo/);
+ x.session.scanNetworks();await settle();
+ t.mock.timers.tick(35000);
+ assert.equal(x.session.view.getState().scanning,false);
+ assert.match(x.session.view.getState().error!,/escaneo a tiempo/);
+ const scanId=x.latest('escudo.scan');await x.publish('complete',scanId);await settle();
+ const late=x.ack(x.latest('escudo.networks'));if(late.payload.result?.kind!=='escudo.networks')throw Error();
+ late.payload.result.scan_id=scanId;
+ t.mock.timers.tick(20000);
+ assert.equal(x.session.view.getState().scanning,false);
+ await x.controller.receive(late,'ble');await x.publish('complete',scanId);
+ assert.equal(x.session.view.getState().loaded,false);
+ assert.equal(x.sent.filter(c=>c.payload.operation==='escudo.networks').length,1);
  }finally{x.stop();}
 });
 test('metric history is bounded, BLE only, deduplicated and scoped to current boot',async()=>{
@@ -83,7 +154,7 @@ test('USB reset archives history atomically and restarts cursor; ordinary reopen
 });
 test('empty catalog is a confirmed empty result, not a pending request',async()=>{
  const x=setup();try{
- const id=await x.controller.send({operation:'escudo.networks',args:{after:null,limit:4}},'ble');
+ await settle();const id=x.latest('escudo.networks');
  assert.equal(x.store.getState().commands.at(-1)?.status,'pending');assert.equal(x.session.view.getState().loaded,false);
  const a=x.ack(id);if(a.payload.result?.kind!=='escudo.networks')throw Error();a.payload.result.networks=[];
  await x.controller.receive(a,'ble');assert.equal(x.session.view.getState().loaded,true);assert.deepEqual(x.session.view.getState().networks,[]);

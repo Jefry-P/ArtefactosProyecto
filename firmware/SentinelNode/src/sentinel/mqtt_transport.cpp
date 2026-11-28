@@ -1,7 +1,11 @@
 #include "include/mqtt_transport.h"
+#include "esp_err.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
+#include "include/mqtt_diagnostics.h"
 #include "include/mqtt_dns.h"
 #include "include/transport_requirements.h"
 #include <Arduino.h>
@@ -31,13 +35,17 @@ struct MqttTransport::Impl {
   StateCallback state = nullptr;
   MessageCallback message = nullptr;
   QueueHandle_t queue = nullptr;
+  TaskHandle_t worker_handle = nullptr;
   std::atomic<bool> busy{false}, cancel{false}, online{false};
   NetworkClient socket;
   MqttDns dns;
   MqttClient mqtt = {};
   MqttNet net = {};
-  uint8_t tx_buffer[3072] = {}, rx_buffer[3072] = {};
-  char incoming[MaxPayload + 1] = {};
+  struct Buffers {
+    uint8_t tx[3072], rx[3072];
+    char incoming[MaxPayload + 1];
+  };
+  Buffers *buffers = nullptr;
   size_t received = 0, expected = 0;
   bool wanted = false, retained = false, has_pending = false, closing = false;
   Tx pending = {};
@@ -46,12 +54,22 @@ struct MqttTransport::Impl {
   static int connect(void *arg, const char *host, word16 port, int) {
     auto &s = *static_cast<Impl *>(arg);
     IPAddress ip;
-    if (!s.dns.resolve(host, ip, s.cancel) || s.cancel)
+    const auto resolved = s.dns.resolve(host, ip, s.cancel);
+    if (resolved != MqttDns::Result::Resolved || s.cancel) {
+      if (!s.cancel) {
+        const bool allocation = resolved == MqttDns::Result::NoMemory;
+        mqtt_test_failure("resolve", allocation ? MQTT_CODE_ERROR_MEMORY
+                                                : MQTT_CODE_ERROR_NETWORK,
+                          allocation);
+      }
       return MQTT_CODE_ERROR_NETWORK;
+    }
     s.socket.setTimeout(1);
     // Official Arduino TCP client; resolve once and bound connect to one second.
     if (!s.socket.connect(ip, port, 1000) || s.cancel) {
       s.socket.stop();
+      if (!s.cancel)
+        mqtt_test_failure("tcp", MQTT_CODE_ERROR_NETWORK);
       return MQTT_CODE_ERROR_NETWORK;
     }
     return MQTT_CODE_SUCCESS;
@@ -83,7 +101,7 @@ struct MqttTransport::Impl {
     return MQTT_CODE_SUCCESS;
   }
   void reset_incoming() {
-    clear_bytes(incoming, sizeof(incoming));
+    clear_bytes(buffers->incoming, sizeof(buffers->incoming));
     received = expected = 0;
     wanted = retained = false;
   }
@@ -106,13 +124,13 @@ struct MqttTransport::Impl {
           msg->buffer_len > s.expected - s.received)
         s.wanted = false;
       else {
-        memcpy(s.incoming + s.received, msg->buffer, msg->buffer_len);
+        memcpy(s.buffers->incoming + s.received, msg->buffer, msg->buffer_len);
         s.received += msg->buffer_len;
       }
     }
     if (done) {
       if (s.wanted && s.received == s.expected && !s.cancel && s.message)
-        s.message(s.incoming, s.received, s.retained);
+        s.message(s.buffers->incoming, s.received, s.retained);
       s.reset_incoming();
     }
     return MQTT_CODE_SUCCESS;
@@ -128,10 +146,13 @@ struct MqttTransport::Impl {
     net.read = read;
     net.write = write;
     net.disconnect = disconnect;
-    int rc = MqttClient_Init(&mqtt, &net, receive, tx_buffer, sizeof(tx_buffer),
-                             rx_buffer, sizeof(rx_buffer), 1000);
-    if (rc != MQTT_CODE_SUCCESS)
+    int rc = MqttClient_Init(&mqtt, &net, receive, buffers->tx, sizeof(buffers->tx),
+                             buffers->rx, sizeof(buffers->rx), 1000);
+    if (rc != MQTT_CODE_SUCCESS) {
+      if (!cancel)
+        mqtt_test_failure("wolfmqtt_init", rc, rc == MQTT_CODE_ERROR_MEMORY);
       return rc;
+    }
     mqtt.ctx = this;
     // use_tls=0 selects the official TCP client for the trusted-LAN MVP.
     rc = MqttClient_NetConnect(&mqtt, config.host, config.port, 1000, 0,
@@ -157,8 +178,11 @@ struct MqttTransport::Impl {
     c.lwt_msg = &will;
     c.props = &expiry;
     rc = MqttClient_Connect(&mqtt, &c);
-    if (rc != MQTT_CODE_SUCCESS || cancel)
+    if (rc != MQTT_CODE_SUCCESS || cancel) {
+      if (!cancel)
+        mqtt_test_failure("connect", rc, rc == MQTT_CODE_ERROR_MEMORY);
       return MQTT_CODE_ERROR_NETWORK;
+    }
     MqttTopic topic = {};
     topic.topic_filter = config.commands;
     topic.qos = MQTT_QOS_1;
@@ -170,9 +194,14 @@ struct MqttTransport::Impl {
     sub.topic_count = 1;
     sub.topics = &topic;
     rc = MqttClient_Subscribe(&mqtt, &sub);
-    if (rc == MQTT_CODE_SUCCESS &&
-        (sub.ack.return_code_count != 1 || sub.ack.return_codes[0] > 1))
-      rc = MQTT_CODE_ERROR_NETWORK;
+    if (rc != MQTT_CODE_SUCCESS) {
+      if (!cancel)
+        mqtt_test_failure("subscribe", rc, rc == MQTT_CODE_ERROR_MEMORY);
+    } else if (sub.ack.return_code_count != 1 || sub.ack.return_codes[0] > 1) {
+      if (!cancel)
+        mqtt_test_failure("subscribe", MQTT_CODE_ERROR_MALFORMED_DATA);
+      return MQTT_CODE_ERROR_NETWORK;
+    }
     return rc;
   }
   int publish_pending() {
@@ -223,8 +252,8 @@ struct MqttTransport::Impl {
     MqttClient_NetDisconnect(&mqtt);
     MqttClient_DeInit(&mqtt);
     reset_incoming();
-    clear_bytes(tx_buffer, sizeof(tx_buffer));
-    clear_bytes(rx_buffer, sizeof(rx_buffer));
+    clear_bytes(buffers->tx, sizeof(buffers->tx));
+    clear_bytes(buffers->rx, sizeof(buffers->rx));
     clear_bytes(&config, sizeof(config));
     if (cancel) {
       // Explicit mode release discards the old transport session. Reconnects
@@ -237,18 +266,36 @@ struct MqttTransport::Impl {
     if (state)
       state(false, rc != MQTT_CODE_SUCCESS && !cancel);
     busy = false;
-    vTaskDelete(nullptr); // No access to this object after releasing busy.
   }
-  static void worker(void *arg) { static_cast<Impl *>(arg)->run(); }
+  static void worker(void *arg) {
+    auto &self = *static_cast<Impl *>(arg);
+    for (;;) {
+      ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+      self.run();
+    }
+  }
 };
 bool MqttTransport::init(StateCallback state, MessageCallback message) {
   if (impl)
     return true;
   auto p = new (std::nothrow) Impl;
-  if (!p)
+  if (!p) {
+    mqtt_test_failure("alloc_impl", ESP_ERR_NO_MEM, true);
     return false;
-  p->queue = xQueueCreate(14, sizeof(Impl::Tx));
+  }
+  // Keep internal RAM available for the MQTT task stack and radio.
+  constexpr auto caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+  void *storage = heap_caps_malloc(sizeof(Impl::Buffers), caps);
+  if (!storage) {
+    mqtt_test_failure("alloc_buffers", ESP_ERR_NO_MEM, true);
+    delete p;
+    return false;
+  }
+  p->buffers = new (storage) Impl::Buffers{};
+  p->queue = xQueueCreateWithCaps(14, sizeof(Impl::Tx), caps);
   if (!p->queue) {
+    mqtt_test_failure("alloc_queue", ESP_ERR_NO_MEM, true);
+    heap_caps_free(storage);
     delete p;
     return false;
   }
@@ -258,18 +305,27 @@ bool MqttTransport::init(StateCallback state, MessageCallback message) {
   return true;
 }
 bool MqttTransport::start(const Config &config) {
-  if (!impl || !config.host[0] || !config.port)
+  if (!impl)
     return false;
+  if (!config.host[0] || !config.port) {
+    mqtt_test_failure("uri", ESP_ERR_INVALID_ARG);
+    return false;
+  }
   bool idle = false;
   if (!impl->busy.compare_exchange_strong(idle, true))
     return false;
   impl->config = config;
   impl->cancel = false;
-  if (xTaskCreate(Impl::worker, "mqtt_io", 8192, impl, 4, nullptr) != pdPASS) {
+  if (!impl->worker_handle)
+    impl->worker_handle = xTaskCreateStatic(Impl::worker, "mqtt_io", StackBytes,
+                                            impl, 4, worker_stack, &worker_control);
+  if (!impl->worker_handle) {
+    mqtt_test_failure("task_create", ESP_FAIL);
     clear_bytes(&impl->config, sizeof(impl->config));
     impl->busy = false;
     return false;
   }
+  xTaskNotifyGive(impl->worker_handle);
   return true;
 }
 void MqttTransport::request_stop() {

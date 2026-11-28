@@ -123,6 +123,15 @@
         "error"
       ]
     },
+    "V2MqttDiscovery": {
+      "enum": [
+        "manual",
+        "idle",
+        "searching",
+        "found",
+        "failed"
+      ]
+    },
     "V2CaptureStatus": {
       "enum": [
         "stopped",
@@ -1432,6 +1441,15 @@
             },
             "module": {
               "$ref": "https://sentinel.local/contracts/v2/common.schema.json#/$defs/V2IdleModule"
+            },
+            "connectivity_configured": {
+              "type": "boolean"
+            },
+            "mqtt_discovery": {
+              "$ref": "https://sentinel.local/contracts/v2/common.schema.json#/$defs/V2MqttDiscovery"
+            },
+            "cebo_button": {
+              "const": true
             }
           },
           "required": [
@@ -1531,6 +1549,15 @@
             },
             "module": {
               "$ref": "https://sentinel.local/contracts/v2/common.schema.json#/$defs/V2EscudoModule"
+            },
+            "connectivity_configured": {
+              "type": "boolean"
+            },
+            "mqtt_discovery": {
+              "$ref": "https://sentinel.local/contracts/v2/common.schema.json#/$defs/V2MqttDiscovery"
+            },
+            "cebo_button": {
+              "const": true
             }
           },
           "required": [
@@ -1668,6 +1695,15 @@
             },
             "module": {
               "$ref": "https://sentinel.local/contracts/v2/common.schema.json#/$defs/V2SanitizadorModule"
+            },
+            "connectivity_configured": {
+              "type": "boolean"
+            },
+            "mqtt_discovery": {
+              "$ref": "https://sentinel.local/contracts/v2/common.schema.json#/$defs/V2MqttDiscovery"
+            },
+            "cebo_button": {
+              "const": true
             }
           },
           "required": [
@@ -1805,6 +1841,15 @@
             },
             "module": {
               "$ref": "https://sentinel.local/contracts/v2/common.schema.json#/$defs/V2CeboModule"
+            },
+            "connectivity_configured": {
+              "type": "boolean"
+            },
+            "mqtt_discovery": {
+              "$ref": "https://sentinel.local/contracts/v2/common.schema.json#/$defs/V2MqttDiscovery"
+            },
+            "cebo_button": {
+              "const": true
             }
           },
           "required": [
@@ -3087,8 +3132,7 @@
               },
               "required": [
                 "ssid",
-                "wifi_password",
-                "mqtt_uri"
+                "wifi_password"
               ],
               "additionalProperties": false
             }
@@ -3625,6 +3669,25 @@
           "properties": {
             "operation": {
               "const": "cebo.stats"
+            },
+            "args": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "operation",
+            "args"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "const": "cebo.retry_mqtt"
             },
             "args": {
               "type": "object",
@@ -3773,8 +3836,7 @@
               },
               "required": [
                 "ssid",
-                "wifi_password",
-                "mqtt_uri"
+                "wifi_password"
               ],
               "additionalProperties": false
             }
@@ -4751,6 +4813,45 @@
             },
             "operation": {
               "const": "cebo.stats"
+            },
+            "args": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "command_id",
+            "target_boot_id",
+            "expected_revision",
+            "expires_at_uptime_ms",
+            "operation",
+            "args"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "command_id": {
+              "$ref": "https://sentinel.local/contracts/v2/common.schema.json#/$defs/V2Identifier"
+            },
+            "target_boot_id": {
+              "$ref": "https://sentinel.local/contracts/v2/common.schema.json#/$defs/V2Identifier"
+            },
+            "expected_revision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "expires_at_uptime_ms": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "operation": {
+              "const": "cebo.retry_mqtt"
             },
             "args": {
               "type": "object",

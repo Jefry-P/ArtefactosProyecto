@@ -77,7 +77,7 @@ export function decodeModuleMessage(input: Uint8Array | string): V2Message {
   const message = data as unknown as V2Message;
   if (message.type === 'command') {
     const { operation, args } = message.payload;
-    if (operation === 'configure_connectivity') urlAllowed(args.mqtt_uri, 'mqtt:');
+    if (operation === 'configure_connectivity' && args.mqtt_uri !== undefined) urlAllowed(args.mqtt_uri, 'mqtt:');
     if (operation === 'sanitizador.configure_doh') urlAllowed(args.endpoint, 'https:', true);
     if (operation === 'sanitizador.audit') {
       urlAllowed(args.https_url, 'https:');
@@ -164,7 +164,7 @@ function admission(message: V2CommandMessage, context: ModuleCommandContext): Mo
   if (ttl <= 0 || ttl > 30000) return 'expired';
   const operation = message.payload.operation;
   if (context.channel === 'mqtt' && context.profile !== 'cebo') return 'invalid_state';
-  const bleOnly = operation === 'configure_connectivity' || operation === 'set_time'
+  const bleOnly = operation === 'configure_connectivity' || operation === 'set_time' || operation === 'cebo.retry_mqtt'
     || operation.startsWith('escudo.') || operation.startsWith('sanitizador.');
   if (bleOnly && context.channel !== 'ble') return 'unauthorized';
   return null;
@@ -198,7 +198,7 @@ export const MODULE_COMMAND_RESULTS = {
   'sanitizador.gateway_start': [null], 'sanitizador.gateway_stop': [null],
   'sanitizador.clients': ['sanitizador.clients'], 'sanitizador.rules.put': ['sanitizador.rule'],
   'sanitizador.rules.remove': ['sanitizador.rule_removed'], 'sanitizador.rules.list': ['sanitizador.rules'],
-  'cebo.start': [null], 'cebo.stop': [null], 'cebo.configure': [null], 'cebo.stats': ['cebo.stats'],
+  'cebo.start': [null], 'cebo.stop': [null], 'cebo.configure': [null], 'cebo.stats': ['cebo.stats'], 'cebo.retry_mqtt': [null],
 } as const satisfies Record<V2CommandRequest['operation'], readonly (V2AckResult['kind'] | null)[]>;
 
 function ssidBytes(ssid: V2Ssid): Uint8Array {

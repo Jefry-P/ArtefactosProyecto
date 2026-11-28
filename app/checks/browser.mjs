@@ -27,6 +27,7 @@ try{
  await page.evaluate(async ({fixture,event})=>{
   const {nodeStore}=await import('/src/store.ts');
   fixture.payload.capabilities.capture=true;fixture.payload.capabilities.detectors=true;
+  Object.assign(fixture.payload.module,{scan_status:'idle',scan_id:null});
   nodeStore.getState().select(fixture.device_id);nodeStore.getState().setLink('ble','connected');
   nodeStore.getState().receive(fixture,'ble',false,performance.now());
   const {EventJournal}=await import('/src/journal.ts');const journal=new EventJournal('sentinel-browser-ui-v2');
@@ -36,9 +37,10 @@ try{
  await page.getByText('Simulado',{exact:true}).waitFor();
  const nav=page.getByRole('navigation',{name:'Secciones de módulos'});
  await nav.getByRole('button',{name:'Escudo Pasivo',exact:true}).click();
- await page.getByRole('region',{name:'Estado de Escudo Pasivo'}).waitFor();
+ await page.getByRole('region',{name:'Escudo Pasivo',exact:true}).waitFor();
  assert.equal(await nav.getByRole('button',{name:/Auditor y Sanitizador/}).isDisabled(),true);
  assert.equal(await nav.getByRole('button',{name:/Cebo de Red Local/}).isDisabled(),true);
+ await nav.getByRole('button',{name:'General',exact:true}).click();
  // Rejected commands stay visible without changing the confirmed profile.
  await page.evaluate(async()=>{
   const {nodeStore}=await import('/src/store.ts');const {makeNodeCommand}=await import('/src/protocol.ts');
@@ -48,11 +50,8 @@ try{
  });
  await page.getByText('rejected',{exact:true}).waitFor();
  assert.equal(await page.locator('.profile-option.selected b').innerText(),'Escudo');
- const form=page.locator('form').filter({has:page.getByRole('button',{name:'Conectar WS',exact:true})});
- await form.locator('[name="deviceId"]').fill(v2.device_id);
- assert.equal(await form.locator('[name="username"]').count(),0);
- assert.equal(await form.locator('[name="password"]').count(),0);
- assert.equal(await form.getByText('Permisos de la cuenta').count(),0);
+ assert.equal(await page.getByRole('button',{name:'Conectar WS',exact:true}).count(),0);
+ assert.equal(await page.locator('[name="endpoint"],[name="deviceId"],[name="wifi_password"]').count(),0);
  await page.setViewportSize({width:390,height:844});
  await page.screenshot({path:process.env.SENTINEL_SCREENSHOT??'/tmp/sentinel-app-mobile.png',fullPage:true});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);

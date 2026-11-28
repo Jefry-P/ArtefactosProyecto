@@ -22,6 +22,7 @@ public:
   }
   bool available(Profile p) const { return p == Profile::Idle || get(p); }
   bool active(Profile p) const { return lease_owner.load() == p && get(p); }
+  bool connectivity_configured() const { return radio.connectivity_configured(); }
   bool transitioning() const { return moving; }
   const char *transition(Profile, uint64_t now);
   void tick(uint64_t now);

@@ -12,19 +12,22 @@ try {
  const page=await browser.newPage({viewport:{width:390,height:844}});
  const errors=[];page.on('pageerror',e=>errors.push(e.name));
  await page.goto(process.env.SENTINEL_APP_URL??'http://127.0.0.1:5173');
- const form=page.locator('form').filter({has:page.getByRole('button',{name:'Conectar WS',exact:true})});
- await form.locator('[name="endpoint"]').fill('ws://127.0.0.1:9001/mqtt');
- await form.locator('[name="deviceId"]').fill(lab.node_id);
- await form.getByRole('button',{name:'Conectar WS',exact:true}).click();
+ assert.equal(await page.getByRole('button',{name:'Conectar WS',exact:true}).count(),0);
+ assert.equal(await page.locator('[name="endpoint"],[name="deviceId"]').count(),0);
+ await page.evaluate(async deviceId=>{
+  const {connectMqtt}=await import('/src/controller.ts');
+  await connectMqtt({endpoint:'ws://127.0.0.1:9001/mqtt',deviceId});
+ },lab.node_id);
  await page.getByText('Canal conectado',{exact:true}).waitFor();
  await node.publishAsync(`sentinel/v2/nodes/${lab.node_id}/state`,JSON.stringify(fixture),{qos:1,retain:false});
  await page.getByRole('heading',{name:lab.node_id,exact:true}).waitFor();
  for(const name of ['ca_certificate','username','password','mqtt_username','mqtt_password'])assert.equal(await page.locator(`[name="${name}"]`).count(),0);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  assert.deepEqual(errors,[]);
- await page.getByRole('button',{name:'Desconectar WS',exact:true}).click();
- console.log('PASS real Chromium mobile viewport: anonymous WS without CA or accounts, TCP→WS v2 state, no CA form, no login, disconnect. Fixtures are test data only.');
-} catch {
- console.error('FAIL browser MQTT: revisar broker local, UI y conexión WS; detalles privados omitidos.');
+ await page.getByRole('button',{name:'Desconectar sesión',exact:true}).click();
+ await page.getByText('Sin conexión',{exact:true}).waitFor();
+ console.log('PASS Chromium móvil: transporte WS anónimo contra broker local, estado v2 TCP→WS y desconexión desde General sin formulario WS.');
+} catch (error) {
+ console.error('FAIL browser MQTT:', error instanceof Error?error.message:'error desconocido');
  process.exitCode=1;
 } finally {await browser.close();await node.endAsync(true);}

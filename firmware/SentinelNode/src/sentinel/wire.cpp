@@ -91,9 +91,16 @@ cJSON *event_payload(uint64_t cursor, const char *name, Profile profile,
 }
 cJSON *module_state_payload(const Runtime &r, const ModuleSupervisor &modules,
                             const char *ble, const char *wifi, const char *mqtt,
-                            bool oled, bool button, bool journal) {
+                            bool oled, bool button, bool journal,
+                            bool cebo_button, const char *mqtt_discovery) {
   auto p = state_payload(r, ble, wifi, mqtt, oled, button, journal,
                          strcmp(ble, "stopped") != 0);
+  cJSON_AddBoolToObject(p, "connectivity_configured",
+                        modules.connectivity_configured());
+  if (cebo_button)
+    cJSON_AddBoolToObject(p, "cebo_button", true);
+  if (mqtt_discovery)
+    cJSON_AddStringToObject(p, "mqtt_discovery", mqtt_discovery);
   auto cap = cJSON_GetObjectItemCaseSensitive(p, "capabilities");
   auto c = modules.capabilities();
   const char *names[] = {"capture",         "detectors",     "honeypot_http",

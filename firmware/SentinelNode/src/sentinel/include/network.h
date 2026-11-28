@@ -5,6 +5,7 @@
 #include "esp_netif.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "mqtt_discovery.h"
 #include "mqtt_transport.h"
 #include <atomic>
 namespace sentinel {
@@ -17,20 +18,31 @@ class Network : public Resources, public ModuleResources {
   QueueHandle_t radio_queue = nullptr;
   std::atomic<uint64_t> radio_dropped{0};
   MqttTransport transport;
-  bool initialized = false, sta = false, ip = false, online = false,
-       configured = false;
+  MqttDiscovery discovery;
+  enum class DiscoveryState { Idle, Searching, Found, Failed };
+  DiscoveryState discovery_state = DiscoveryState::Idle;
+  bool initialized = false, sta = false, online = false, configured = false;
+  bool releasing = false;
+  uint32_t ip = 0;
   uint64_t next_wifi = 0, next_mqtt = 0;
   unsigned wifi_backoff = 1, mqtt_backoff = 1;
   ConnectivityConfig config;
   bool persistence_error = false;
   char device[65] = {}, client_id[72] = {}, prefix[128] = {},
        will_topic[160] = {};
+  void cancel_mqtt();
+  bool refresh_station_ip();
+  void mqtt_failed(uint64_t now);
+  void tick_mqtt(uint64_t now);
 
 public:
   const char *wifi_state = "disconnected", *mqtt_state = "disconnected";
   bool init(const char *id);
   const char *configure(const cJSON *args);
+  const char *retry_mqtt();
+  const char *mqtt_discovery_state() const;
   bool configuration_error() const { return persistence_error; }
+  bool connectivity_configured() const override { return configured; }
   bool stop_network() override;
   bool network_released() const override;
   bool network_stopping() const override { return transport.stopping(); }
@@ -60,8 +72,7 @@ public:
   void tick(uint64_t now, bool time_valid);
   void wifi_up();
   void wifi_down();
-  void mqtt_up();
-  void mqtt_down(bool error = false);
+  void wifi_lost_ip();
   bool publish(const char *suffix, const char *bytes, size_t n, int qos,
                bool retained);
   bool connected() const { return online; }

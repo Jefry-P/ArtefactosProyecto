@@ -76,6 +76,8 @@ const char *ModuleSupervisor::transition(Profile p, uint64_t now) {
     return "resource_error";
   if (!strcmp(state.phase, "error") && p != Profile::Idle)
     return "invalid_state";
+  if (p == Profile::Cebo && !radio.connectivity_configured())
+    return "invalid_state";
   if (state.profile == p && !state.error)
     return nullptr;
   target = p;
@@ -146,6 +148,8 @@ const char *ModuleSupervisor::dispatch(const Command &c, ModuleReply &reply) {
   if (auto e = v2::new_context(c, state.profile, s.target_selected))
     return e;
   if (strcmp(state.phase, "ready"))
+    return "invalid_state";
+  if (!strcmp(c.operation, "cebo.start") && !radio.connectivity_configured())
     return "invalid_state";
   // Las capacidades se comprueban antes de invocar código del módulo.
   if ((!strncmp(c.operation, "escudo.capture_", 15) &&

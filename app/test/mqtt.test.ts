@@ -66,3 +66,13 @@ test('MVP WS accepts a LAN IP without certificates and rejects malformed endpoin
  for(const endpoint of ['wss://192.0.2.10:9001/mqtt','mqtt://192.0.2.10','ws://u:p@192.0.2.10','ws://192.0.2.10/mqtt?password=x','ws://192.0.2.10/mqtt#x','ws://192.0.2.10:0/mqtt'])await assert.rejects(()=>transport.connect({...settings,endpoint}));
  assert.equal(client.options.username,undefined);assert.equal(client.options.password,undefined);
 });
+
+test('closing the broker releases a publication still waiting for PUBACK',async()=>{
+ const {client,transport}=setup();
+ await transport.connect(settings);
+ client.publishAsync=()=>new Promise<void>(()=>{});
+ const meta={version:2 as const,device_id:state.device_id,boot_id:state.boot_id,revision:state.payload.revision,uptime_ms:state.uptime_ms,max_message_bytes:2048 as const};
+ const pending=transport.send(makeNodeCommand(meta,{operation:'get_state',args:{}},'closing'));
+ await transport.disconnect();
+ await assert.rejects(pending,/interrumpida/);
+});

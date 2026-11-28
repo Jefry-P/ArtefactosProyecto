@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {decodeAnyMessage,decodeAnyMetadata,encodeAnyMessage} from '@sentinel/contracts';
-import {makeNodeCommand,modeAvailable,type NodeState,type NodeEvent,type NodeCommand,type NodeAck,type NodeMetadata} from '../src/protocol';
+import {connectivityConfigured,makeNodeCommand,modeAvailable,mqttDiscovery,operationAvailable,type NodeState,type NodeEvent,type NodeCommand,type NodeAck,type NodeMetadata} from '../src/protocol';
 import {createNodeStore} from '../src/store';
 import {NodeController} from '../src/controller';
 import {EventJournal} from '../src/journal';
@@ -42,6 +42,27 @@ test('negotiate v1 then v2 from metadata without changing shared wire APIs',()=>
  assert.equal(makeNodeCommand(metadata(current),{operation:'escudo.scan',args:{}},'functional').version,2);
  assert.throws(()=>decodeAnyMetadata(JSON.stringify({...metadata(current),version:3})));
 });
+test('discovery is opt-in from state and a retry requires current failed Cebo over BLE',async()=>{
+ const legacy=fixture('state.valid.json') as NodeState;
+ const current=state('cebo');
+ if(current.version!==2)assert.fail();
+ const retry={operation:'cebo.retry_mqtt',args:{}} as const;
+ const manual={operation:'configure_connectivity',args:{ssid:'Ficticia',wifi_password:'',mqtt_uri:'mqtt://example.invalid'}} as const;
+ const automatic={operation:'configure_connectivity',args:{ssid:'Ficticia',wifi_password:''}} as const;
+ assert.equal(mqttDiscovery(legacy),undefined);
+ assert.equal(makeNodeCommand(metadata(legacy),manual,'legacy-manual').version,1);
+ assert.throws(()=>makeNodeCommand(metadata(legacy),automatic,'legacy-auto'));
+ assert.equal(mqttDiscovery(current),undefined);
+ assert.equal(operationAvailable(current,retry),false);
+ current.payload.mqtt_discovery='failed';
+ current.payload.transport.mqtt='error';
+ const x=controllerSetup(current);
+ await x.controller.connectMqtt({endpoint:'ws://localhost:9001/mqtt',deviceId:current.device_id});
+ await assert.rejects(x.controller.send(retry,'mqtt'),/BLE protegido/);
+ await x.controller.send(retry,'ble');
+ assert.equal(x.sent[0]?.payload.operation,'cebo.retry_mqtt');
+ assert.deepEqual(x.sent[0]?.payload.args,{});
+});
 test('retained state never negotiates, confirms or overwrites a live version',()=>{
  const current=state();const store=createNodeStore();store.getState().select(current.device_id);store.getState().setLink('mqtt','connected');
  store.getState().receive(current,'mqtt',true,100);
@@ -68,7 +89,7 @@ test('new boot invalidates old confirmations and wrong state cannot reconcile a 
  const reboot=structuredClone(s);reboot.boot_id='boot-new';reboot.uptime_ms=10;
  store.getState().noteMetadata(metadata(reboot),102);store.getState().receive(reboot,'ble',false,103);
  store.getState().receive(acknowledgement(c),'ble',false,104);
- assert.equal(store.getState().commands[0].status,'sending');assert.equal(store.getState().snapshot?.boot_id,'boot-new');
+ assert.equal(store.getState().commands[0].status,'interrupted');assert.equal(store.getState().snapshot?.boot_id,'boot-new');
 });
 test('correlated inline get_state is consumed; typed page data is not assumed for every result',()=>{
  const s=state(),store=setup(s),c=makeNodeCommand(metadata(s),{operation:'get_state',args:{}},'state-query');store.getState().track(c,100);
@@ -88,6 +109,36 @@ test('controller sends negotiated codec and keeps interrupted command pending',a
  assert.equal(sent[0].version,2);assert.equal(store.getState().commands[0].status,'pending');
  fail();await assert.rejects(()=>controller.send({operation:'set_mode',args:{mode:'idle'}}));
  assert.equal(store.getState().commands.at(-1)?.status,'pending');
+});
+test('Cebo activation requires live stored provisioning even with BLE available',async()=>{
+ const s=state('idle');assert.equal(s.version,2);if(s.version!==2)return;
+ s.payload.capabilities.honeypot_http=true;s.payload.capabilities.honeypot_telnet=true;
+ const request={operation:'set_mode',args:{mode:'cebo'}} as const;
+ const {controller,store,sent}=controllerSetup(s);
+ const next=(configured:boolean)=>({...s,seq:s.seq+1,uptime_ms:s.uptime_ms+1,
+  payload:{...s.payload,connectivity_configured:configured}});
+ assert.equal(connectivityConfigured(s),null);
+ assert.equal(modeAvailable(s,'cebo'),true);
+ assert.equal(operationAvailable(s,request),false);
+ await assert.rejects(controller.send(request),/Consulta el estado actual de aprovisionamiento/);
+ store.getState().receive(next(false),'ble',false,100);
+ await assert.rejects(controller.send(request),/Guarda Wi-Fi/);
+ assert.equal(sent.length,0);
+ const provisioned=next(true);
+ assert.equal(provisioned.payload.transport.mqtt,'disconnected');
+ store.getState().receive(provisioned,'ble',false,100);
+ await controller.send(request);
+ assert.equal(sent[0].payload.operation,'set_mode');
+ store.getState().tick(20000);
+ await assert.rejects(controller.send(request),/Consulta el estado actual de aprovisionamiento/);
+ assert.equal(sent.length,1);
+
+ const active=state('cebo');if(active.version!==2)assert.fail();
+ active.payload.capabilities.honeypot_http=true;active.payload.capabilities.honeypot_telnet=true;
+ assert.equal(operationAvailable(active,{operation:'cebo.start',args:{}}),false);
+ assert.equal(operationAvailable(active,{operation:'cebo.stop',args:{}}),true);
+ active.payload.connectivity_configured=true;
+ assert.equal(operationAvailable(active,{operation:'cebo.start',args:{}}),true);
 });
 test('controller requires live Cebo for anonymous MQTT and BLE-only module commands',async()=>{
  const {controller,store,setNow}=controllerSetup(state('cebo'));

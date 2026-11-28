@@ -15,8 +15,49 @@ static std::string fixture(const char *name) {
   s << f.rdbuf();
   return s.str();
 }
+static void mqtt_discovery_commands() {
+  auto fixture_text = fixture("commands/configure_connectivity");
+  auto root = cJSON_Parse(fixture_text.c_str());
+  assert(root);
+  auto payload = cJSON_GetObjectItemCaseSensitive(root, "payload");
+  auto args = cJSON_GetObjectItemCaseSensitive(payload, "args");
+  auto check = [&](unsigned version, bool valid) {
+    cJSON_ReplaceItemInObjectCaseSensitive(root, "version", cJSON_CreateNumber(version));
+    auto json = cJSON_PrintUnformatted(root);
+    assert(json);
+    Command command;
+    auto error = version == 1 ? command.parse(json, strlen(json))
+                              : command.parse_v2(json, strlen(json));
+    cJSON_free(json);
+    assert(valid ? !error : error && !strcmp(error, "invalid_message"));
+  };
+  check(1, true);
+  cJSON_DeleteItemFromObjectCaseSensitive(args, "mqtt_uri");
+  check(1, false);
+  check(2, true);
+  cJSON_AddStringToObject(args, "mqtt_uri", "auto");
+  check(2, false);
+
+  cJSON_ReplaceItemInObjectCaseSensitive(payload, "operation",
+                                         cJSON_CreateString("cebo.retry_mqtt"));
+  cJSON_ReplaceItemInObjectCaseSensitive(payload, "args", cJSON_CreateObject());
+  auto json = cJSON_PrintUnformatted(root);
+  assert(json);
+  Command retry;
+  assert(!retry.parse_v2(json, strlen(json)));
+  cJSON_free(json);
+  assert(!v2::admission(retry, Channel::Ble, Profile::Cebo, true, false));
+  assert(!strcmp(v2::admission(retry, Channel::Mqtt, Profile::Cebo, true, false),
+                 "unauthorized"));
+  assert(!strcmp(v2::new_context(retry, Profile::Idle, false), "invalid_state"));
+  assert(v2::result_for(retry, nullptr));
+  args = cJSON_GetObjectItemCaseSensitive(payload, "args");
+  cJSON_AddNumberToObject(args, "port", 1883);
+  check(2, false);
+  cJSON_Delete(root);
+}
 struct Radio final : Resources, ModuleResources {
-  bool leased = false, stop_ok = true, nat = false;
+  bool leased = false, stop_ok = true, nat = false, configured = true;
   unsigned starts = 0, channels = 0;
   Mode mode = Mode::Idle;
   bool stop_network() override {
@@ -27,6 +68,7 @@ struct Radio final : Resources, ModuleResources {
     return stop_ok;
   }
   bool network_released() const override { return !leased; }
+  bool connectivity_configured() const override { return configured; }
   bool start_cebo() override { return start_profile(Mode::Cebo); }
   bool start_profile(Mode p) override {
     assert(!leased);
@@ -105,6 +147,7 @@ struct FixtureModule final : Module {
   }
 };
 void run_module_tests() {
+  mqtt_discovery_commands();
   Radio radio;
   Context context(radio);
   Runtime runtime;
@@ -208,6 +251,9 @@ void run_module_tests() {
   text = fixture("commands/cebo.start");
   assert(!start.parse_v2(text.c_str(), text.size()));
   reply = {};
+  radio.configured = false;
+  assert(!strcmp(modules.dispatch(start, reply), "invalid_state"));
+  radio.configured = true;
   assert(!strcmp(modules.dispatch(start, reply),
                  "not_implemented")); // registered != implemented HTTP/Telnet
   radio.stop_ok = false;
@@ -291,6 +337,17 @@ void module_wire_fixtures() {
                                 "disconnected", true, true, true)),
                    wire));
   std::cout << wire << '\n';
+  radio.configured = false;
+  assert(!strcmp(modules.transition(Mode::Cebo, 1000), "invalid_state"));
+  assert(runtime.profile == Mode::Idle);
+  assert(serialize(envelope(env, "state",
+                            module_state_payload(runtime, modules, "connected",
+                                                 "disconnected", "disconnected",
+                                                 true, true, true, true)),
+                   wire));
+  assert(strstr(wire, "\"cebo_button\":true"));
+  std::cout << wire << '\n';
+  radio.configured = true;
   assert(!modules.transition(Mode::Cebo, 1000));
   assert(serialize(envelope(env, "state",
                             module_state_payload(runtime, modules, "connected",
