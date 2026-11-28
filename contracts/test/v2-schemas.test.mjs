@@ -96,6 +96,18 @@ test('all module states stay coherent, available services do not imply running',
  san.module.doh.status='error';check('state',message('state',san),false);
  const ceb=state('cebo');ceb.module.http={available:false,status:'running'};check('state',message('state',ceb),false);ceb.module.http={available:true,status:'running'};check('state',message('state',ceb),false);ceb.capabilities.honeypot_http=true;check('state',message('state',ceb));
 });
+test('Cebo state and inline ACK accept absent, null or valid IPv4 and reject other LAN addresses',()=>{
+ const path=['payload','module','lan_ipv4'];
+ const legacy=message('state',state('cebo'));
+ check('state',legacy);
+ for(const address of [null,'192.0.2.24','198.51.100.42','999.1.2.3','2001:db8::1','http://192.0.2.24/','192.0.2.24:80',42]){
+  const valid=address===null||address==='192.0.2.24'||address==='198.51.100.42';
+  const candidate=mutate(legacy,path,address);
+  check('state',candidate,valid);
+  check('ack',ack('applied',{kind:'state',state:candidate.payload}),valid);
+ }
+ check('state',mutate(message('state',state('escudo')),path,'192.0.2.24'),false);
+});
 test('state v2 reports provisioning independently of MQTT and accepts older states',()=>{
  for(const profile of ['idle','escudo','sanitizador','cebo']){
   const payload=state(profile);

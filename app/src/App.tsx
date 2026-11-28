@@ -65,6 +65,9 @@ export default function App(){
    <div className="intro"><div><p className="eyebrow">LABORATORIO / CONTROL LOCAL</p><h1>Estado del nodo</h1><p>Conecta un nodo autorizado para consultar su estado y controlar sus perfiles de recursos.</p></div><button className="subtle" disabled={!connected||!!busy} aria-busy={busy==='disconnect'} onClick={()=>void run('disconnect',disconnectAll)}>Desconectar sesión</button></div>
    {demoMode&&<div className="notice" role="status"><strong>Modo demostración.</strong> Esta compilación usa un nodo simulado dentro de la app. Ningún dato proviene de un ESP32 real.</div>}
    {state.error&&<div className="error-banner" role="alert"><div><strong>No se completó la operación</strong><p>{state.error}</p></div><button className="subtle" onClick={()=>state.setError(null)} aria-label="Cerrar error">×</button></div>}
+   {state.links.ble==='connected'&&state.bleNotification&&<div className="notice" role="status">
+    {state.bleNotification==='invalid'?'Se descartó una notificación Bluetooth inválida.':'Una notificación Bluetooth quedó incompleta.'} La sesión Bluetooth sigue conectada.
+   </div>}
    <nav className="module-nav" aria-label="Secciones de módulos"><button ref={generalTab} className={section==='overview'?'selected':''} aria-pressed={section==='overview'} onClick={()=>setSection('overview')}>General</button>{(Object.keys(moduleLabels) as Exclude<Profile,'idle'>[]).map(profile=><button key={profile} aria-pressed={section===profile} ref={profile==='cebo'?ceboTab:undefined} disabled={snapshot?.version!==2||!modeAvailable(snapshot,profile)} onClick={event=>{setSection(profile);if(profile==='cebo')openProvisioning(true,event.currentTarget);}}>{moduleLabels[profile]}{snapshot?.version!==2||!modeAvailable(snapshot,profile)?' · No disponible':''}</button>)}</nav>
    {section==='escudo'&&<EscudoScreen/>}
    {section==='sanitizador'&&<SanitizadorScreen/>}

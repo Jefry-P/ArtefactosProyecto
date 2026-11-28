@@ -17,6 +17,12 @@ La app SHALL liberar el control cuando se pierde BLE o vence una operación del 
 - **WHEN** una lectura o escritura nativa queda sin respuesta y no se recibe aviso de desconexión
 - **THEN** la app libera el control dentro de un plazo acotado y permite reconectar
 
+#### Scenario: Notificación inválida con enlace establecido
+
+- **WHEN** llega una notificación inválida o queda incompleta en una sesión Bluetooth operativa
+- **THEN** la app descarta el mensaje y muestra un aviso específico mientras conserva el estado de la sesión y los errores de operación
+- **AND** retira el aviso cuando recibe una notificación válida del nodo o termina la sesión
+
 ### Requirement: Reconciliación BLE y continuidad del historial después de un reinicio
 
 La app SHALL consultar estado al reconectar y recuperar registros por el último cursor confirmado. Las órdenes mutantes solo se confirman con evidencia del arranque que las recibió. Si ese arranque termina antes de confirmar el resultado, la orden SHALL quedar interrumpida con resultado desconocido.

@@ -84,7 +84,7 @@ const modules = {
  idle:add('V2IdleModule',obj({kind:{const:'idle'}})),
  escudo:add('V2EscudoModule',obj({kind:{const:'escudo'},scan_status:en('idle','running','complete','error'),scan_id:nullable(ID),target:nullable(target),capture_status:capture,coverage})),
  sanitizador:add('V2SanitizadorModule',obj({kind:{const:'sanitizador'},upstream:link,audit_status:en('idle','running','complete','error'),audit_job_id:nullable(ID),gateway_status:en('stopped','starting','running','degraded','error'),ap:service,dhcp:service,nat:service,dns:service,doh:service,client_count:N,rule_count:integer(32)})),
- cebo:add('V2CeboModule',obj({kind:{const:'cebo'},http:service,telnet:service,active_connections:integer(6),max_connections:integer(6,1),idle_timeout_ms:integer(60000,1000)}))
+ cebo:add('V2CeboModule',obj({kind:{const:'cebo'},http:service,telnet:service,active_connections:integer(6),max_connections:integer(6,1),idle_timeout_ms:integer(60000,1000),lan_ipv4:nullable(ip)},['lan_ipv4']))
 };
 // A running gateway only describes the complete IPv4 pipeline. It is no claim
 // about IPv6, external DNS, or notification delivery.

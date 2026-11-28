@@ -121,21 +121,24 @@ export class BleTransport implements Transport {
   }
 
   private receive(session: BleSession, nodeId: string, value: string | DataView | undefined) {
+    let message: AnyMessage;
     try {
       session.assemblyTimer ??= setTimeout(() => {
         this.resetAssembly(session);
-        this.sink.error('BLE: expiró un mensaje incompleto; vuelve a consultar estado.');
+        this.sink.bleNotification('incomplete');
       }, TRANSFER_TIMEOUT);
       const complete = session.assembler.push(bytes(value), performance.now());
       if (!complete) return;
       this.resetAssembly(session);
-      const message = decodeAnyMessage(complete);
-      if (message.device_id !== nodeId) throw new Error('wrong_node');
-      this.sink.message(message, 'ble', false);
+      message = decodeAnyMessage(complete);
+      if (message.device_id !== nodeId || message.type === 'command') throw new Error('unexpected_notification');
     } catch {
       this.resetAssembly(session);
-      this.sink.error('BLE: mensaje inválido descartado; consulta estado o repite recuperación.');
+      this.sink.bleNotification('invalid');
+      return;
     }
+    this.sink.bleNotification(null);
+    this.sink.message(message, 'ble', false);
   }
 
   private resetAssembly(session: BleSession) {
