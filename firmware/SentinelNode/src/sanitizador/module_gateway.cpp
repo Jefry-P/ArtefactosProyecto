@@ -79,8 +79,10 @@ void Sanitizador::gateway_start(ModuleReply &reply) {
   if (!traffic_attach(radio.ap_netif(), clients))
     report("resource_error", "ap"); // sin contadores; la pasarela sigue
   start_dns(); // DNS local en la IP del AP; si falla se informa como error
+  start_doh(); // resolvedor cifrado; sin configurar queda en error visible
   if (strcmp(link, "connected") && strcmp(link, "connecting") &&
       !request_sta(upstream)) {
+    stop_doh();
     stop_dns();
     traffic_detach();
     radio.stop_ap();
@@ -93,6 +95,7 @@ void Sanitizador::gateway_start(ModuleReply &reply) {
 }
 
 void Sanitizador::close_gateway() {
+  stop_doh();
   stop_dns();
   traffic_detach();
   clients.clear();
@@ -105,6 +108,7 @@ void Sanitizador::gateway_stop(ModuleReply &reply) {
     return;
   auto &radio = context->resources();
   radio.napt(false);
+  stop_doh();
   stop_dns();
   traffic_detach();
   bool ap_down = radio.stop_ap(); // apaga AP y DHCP; STA sigue para auditar
@@ -143,6 +147,7 @@ void Sanitizador::tick_gateway(uint64_t now) {
       if (conflicts_with_upstream(ap)) {
         // La red de salida ocupa la misma subred: nunca se enruta.
         radio.napt(false);
+        stop_doh();
         stop_dns();
         traffic_detach();
         radio.stop_ap();

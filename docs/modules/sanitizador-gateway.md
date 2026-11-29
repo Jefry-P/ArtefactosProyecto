@@ -47,7 +47,7 @@ La contraseña nunca sale en estado, eventos, métricas ni logs.
 
 ## Clientes y tráfico
 
-- Tabla fija de 8 entradas con contadores atómicos de bytes IPv4 por MAC (subida por MAC origen en `input`, bajada por MAC destino en `linkoutput` del netif del AP). Los hooks se restauran al parar.
+- Tabla fija de 8 entradas con contadores atómicos de bytes IPv4 por MAC (subida por MAC origen en `input`, bajada por MAC destino en `linkoutput` del netif del AP). Al arrancar el AP, esp_netif vuelve a registrar la interfaz de forma asíncrona y reescribe esos punteros; por eso el enganche se comprueba y se rehace en cada refresco. Los hooks se restauran al parar.
 - Cada 2 s se refrescan RSSI (`esp_wifi_ap_get_sta_list`) e IP (`esp_netif_dhcps_get_clients_by_mac`). Un cliente sin lease no aparece en `sanitizador.clients`. RSSI desconocido → `rssi: null`.
 - Métricas cada 10 s: clientes y bytes totales. Los campos DNS van a 0 y la latencia `null` hasta el encargo C.
 

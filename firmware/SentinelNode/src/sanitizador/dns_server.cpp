@@ -4,6 +4,7 @@
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
@@ -30,6 +31,8 @@ struct Server {
   Parked parked[MaxTcp];
   uint8_t *rx = nullptr, *tx = nullptr; // DnsMaxResponse + 2 cada uno
   QueueHandle_t done = nullptr;
+  TaskHandle_t task = nullptr;
+  bool caps = false; // pila en PSRAM (xTaskCreate...WithCaps)
   std::atomic<bool> stop{false}, running{false}, alive{false};
 };
 Server server;
@@ -215,7 +218,7 @@ void task(void *) {
   server.running = false;
   cleanup();
   server.alive = false;
-  vTaskDelete(nullptr);
+  vTaskSuspend(nullptr); // la libera dns_server_stopped() (pila con caps)
 }
 } // namespace
 
@@ -223,6 +226,7 @@ bool dns_server_start(DnsEngine &engine, uint32_t ip, uint32_t mask) {
   // Parada anterior aún en curso (gateway_stop + gateway_start seguidos).
   for (int i = 0; i < 60 && server.alive && server.stop; ++i)
     vTaskDelay(pdMS_TO_TICKS(5));
+  dns_server_stopped(); // libera la tarea anterior si ya terminó
   if (server.alive)
     return server.running && !server.stop;
   if (!server.rx)
@@ -244,9 +248,17 @@ bool dns_server_start(DnsEngine &engine, uint32_t ip, uint32_t mask) {
   server.stop = false;
   server.running = false;
   server.alive = true;
-  if (xTaskCreatePinnedToCore(task, "sanit_dns", 8192, nullptr,
-                              tskIDLE_PRIORITY + 3, nullptr,
+  // Pila en PSRAM: con AP+STA+NAT+BLE la RAM interna es escasa y la
+  // necesitan Wi-Fi y los búferes DMA del AES de TLS.
+  server.caps = xTaskCreatePinnedToCoreWithCaps(
+                    task, "sanit_dns", 8192, nullptr, tskIDLE_PRIORITY + 3,
+                    &server.task, tskNO_AFFINITY,
+                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS;
+  if (!server.caps &&
+      xTaskCreatePinnedToCore(task, "sanit_dns", 8192, nullptr,
+                              tskIDLE_PRIORITY + 3, &server.task,
                               tskNO_AFFINITY) != pdPASS) {
+    server.task = nullptr;
     server.alive = false;
     return false;
   }
@@ -258,7 +270,18 @@ bool dns_server_start(DnsEngine &engine, uint32_t ip, uint32_t mask) {
 
 void dns_server_stop() { server.stop = true; }
 bool dns_server_running() { return server.running; }
-bool dns_server_stopped() { return !server.alive; }
+bool dns_server_stopped() {
+  if (server.alive)
+    return false;
+  if (server.task) { // terminada y suspendida: se libera su pila
+    if (server.caps)
+      vTaskDeleteWithCaps(server.task);
+    else
+      vTaskDelete(server.task);
+    server.task = nullptr;
+  }
+  return true;
+}
 
 void dns_server_complete(uint32_t ticket, UpstreamStatus status,
                          const uint8_t *data, size_t len) {

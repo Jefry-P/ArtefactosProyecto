@@ -248,7 +248,7 @@ int main(int argc, char **argv) {
   CHECK(field(m, "gateway_status") == "stopped");
   CHECK(field(m, "ap", "status") == "stopped");
   CHECK(field(m, "dns", "status") == "stopped"); // DNS solo con la pasarela
-  CHECK(field(m, "doh", "status") == "unavailable");
+  CHECK(field(m, "doh", "status") == "stopped"); // DoH solo con la pasarela
 
   CHECK(is(command(m, "sanitizador.gateway_start", "{}"), "invalid_state"));
   CHECK(!command(m, "sanitizador.configure_ap", Ap).error);
@@ -274,8 +274,9 @@ int main(int argc, char **argv) {
            "busy"));
   ctx.radio.push(got_ip("192.168.1.20", "255.255.255.0"));
   m.tick(ctx.now);
-  // Enruta (NAT running) pero sin DNS/DoH no se anuncia protegida.
+  // Enruta (NAT running) pero sin DoH configurado no se anuncia protegida.
   CHECK(field(m, "gateway_status") == "degraded" && ctx.radio.nat);
+  CHECK(field(m, "doh", "status") == "error");
   CHECK(field(m, "nat", "status") == "running");
   CHECK(ctx.metrics >= 1);
   save(out, "state_running.json", [&] {

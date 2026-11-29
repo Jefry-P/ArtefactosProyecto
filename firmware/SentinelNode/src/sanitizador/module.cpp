@@ -1,12 +1,17 @@
 #include "include/sanitizador.hpp"
 #include "include/ap_store.hpp"
 #include "include/dns_server.hpp"
+#include "include/doh_store.hpp"
+#include "include/doh_transport.hpp"
 #include "include/psram.hpp"
 #include "include/rules_store.hpp"
 #include "include/traffic.hpp"
 #include "include/upstream_store.hpp"
 #include <cstdio>
 #if SENTINEL_SANITIZADOR_SELFTEST
+#if defined(ESP_PLATFORM)
+#include "esp_heap_caps.h"
+#endif
 #include <sys/time.h>
 #include <ctime>
 #endif
@@ -42,12 +47,17 @@ bool Sanitizador::init(ModuleContext &c) {
     rules = psram_new<RuleSet>();
   if (!dns)
     dns = psram_new<DnsEngine>();
-  return rules && dns;
+  if (!doh)
+    doh = psram_new<DohCore>();
+  if (dns)
+    dns->set_resolver(doh); // único resolvedor: DoH; nunca DNS plano
+  return rules && dns && doh;
 }
 
 bool Sanitizador::stopped() const {
   // También espera a que la tarea DNS cierre sus sockets.
-  return !active && !worker_busy && dns_server_stopped();
+  return !active && !worker_busy && dns_server_stopped() &&
+         doh_transport_stopped();
 }
 
 void Sanitizador::restore() {
@@ -92,6 +102,23 @@ void Sanitizador::restore() {
       report("resource_error", "dns"); // se conservan las de RAM; sin borrar
       break;
     }
+  // Endpoint y CA DoH aceptados: se recuperan sin conectar.
+  if (doh) {
+    DohConfig *saved = psram_new<DohConfig>();
+    if (saved) {
+      switch (load_doh(*saved)) {
+      case DohLoad::Loaded:
+        doh->configure(*saved);
+        break;
+      case DohLoad::Missing:
+        break;
+      case DohLoad::Error:
+        report("resource_error", "doh"); // sin borrar ni formatear
+        break;
+      }
+      psram_delete(saved);
+    }
+  }
 }
 
 bool Sanitizador::start() {
@@ -111,6 +138,7 @@ bool Sanitizador::start() {
   sta_ip = sta_mask = 0;
   clients.clear();
   dns_state = Dns::Stopped;
+  doh_started = false;
 #if SENTINEL_SANITIZADOR_SELFTEST
   selftest_step = 0;
   std::printf("[SANITIZADOR SELFTEST] modo activo; iniciando autoprueba\n");
@@ -335,8 +363,9 @@ void Sanitizador::handle(const ModuleCommand &cmd, ModuleReply &reply) {
     rules_remove(cmd, reply);
   else if (!strcmp(cmd.operation, "sanitizador.rules.list"))
     rules_list(cmd, reply);
+  else if (!strcmp(cmd.operation, "sanitizador.configure_doh"))
+    configure_doh(cmd, reply);
   else
-    // configure_doh llega en el encargo D.
     reply.error = "not_implemented";
 }
 
@@ -400,6 +429,7 @@ void Sanitizador::tick(uint64_t) {
     radio_event(event);
   tick_audit(context->now_ms());
   tick_gateway(context->now_ms());
+  tick_doh(context->now_ms());
   flush_events();
   flush_dns_events();
 #if SENTINEL_SANITIZADOR_SELFTEST
@@ -424,9 +454,10 @@ void Sanitizador::snapshot(ModuleSnapshot &out) const {
   else
     cJSON_AddNullToObject(j, "audit_job_id");
   // Contrato: "running" exige upstream conectado y AP/DHCP/NAT/DNS/DoH en
-  // marcha. Sin DoH (encargo D) la pasarela con NAT se anuncia "degraded":
-  // enruta y filtra DNS, pero no resuelve cifrado.
-  constexpr bool dns_protection = false;
+  // marcha. Si falta cualquiera (p. ej. DoH caído), la pasarela con NAT se
+  // anuncia "degraded": enruta, pero no está protegida.
+  bool dns_protection = !strcmp(link, "connected") && dns_running() &&
+                        !strcmp(doh_status(), "running");
   const char *gw = gateway == Gateway::Starting ? "starting"
                    : gateway == Gateway::Running
                        ? (dns_protection ? "running" : "degraded")
@@ -455,15 +486,15 @@ void Sanitizador::snapshot(ModuleSnapshot &out) const {
   cJSON_AddStringToObject(
       d, "status",
       !dns                                                  ? "unavailable"
-      : dns_state == Dns::Running && dns_server_running()   ? "running"
+      : dns_running()                                       ? "running"
       : dns_state == Dns::Error ||
               (dns_state == Dns::Running && !dns_server_running())
           ? "error"
           : "stopped");
-  // DoH: encargo D. Sin él no hay resolución cifrada ni protección DNS.
+  // DoH (encargo D): salud real del resolvedor cifrado.
   auto doh_state = cJSON_AddObjectToObject(j, "doh");
-  cJSON_AddBoolToObject(doh_state, "available", false);
-  cJSON_AddStringToObject(doh_state, "status", "unavailable");
+  cJSON_AddBoolToObject(doh_state, "available", doh != nullptr);
+  cJSON_AddStringToObject(doh_state, "status", doh_status());
   cJSON_AddNumberToObject(j, "client_count", double(clients.count()));
   cJSON_AddNumberToObject(j, "rule_count", rules ? double(rules->count()) : 0);
   if (!j || !cJSON_PrintPreallocated(j, out.state, sizeof(out.state), false))
@@ -541,6 +572,19 @@ void Sanitizador::selftest_tick() {
                   SELFTEST_BLOCK_DOMAIN, put.error ? put.error : "applied");
     }
 #endif
+#if defined(SELFTEST_DOH_ENDPOINT) && defined(SELFTEST_DOH_CA)
+    // Encargo D: endpoint DoH autorizado y su CA raíz (PEM).
+    if (!reply.error) {
+      cJSON *cfg = cJSON_CreateObject();
+      cJSON_AddStringToObject(cfg, "endpoint", SELFTEST_DOH_ENDPOINT);
+      cJSON_AddStringToObject(cfg, "ca_certificate", SELFTEST_DOH_CA);
+      ModuleReply set;
+      handle({"sanitizador.configure_doh", cfg, "selftest-doh"}, set);
+      cJSON_Delete(cfg);
+      std::printf("[SANITIZADOR SELFTEST] configure_doh: %s\n",
+                  set.error ? set.error : "applied");
+    }
+#endif
   } else if (selftest_step == 4) {
     handle({"sanitizador.gateway_start", args, "selftest-gateway"}, reply);
     std::printf("[SANITIZADOR SELFTEST] gateway_start: %s (conecta un "
@@ -553,6 +597,14 @@ void Sanitizador::selftest_tick() {
       ModuleSnapshot snap;
       snapshot(snap);
       std::printf("[SANITIZADOR SELFTEST] estado %s\n", snap.state);
+#if defined(ESP_PLATFORM)
+      std::printf("[SANITIZADOR SELFTEST] memoria interna libre=%u mayor=%u "
+                  "psram=%u\n",
+                  unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                  unsigned(heap_caps_get_largest_free_block(
+                      MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)),
+                  unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
+#endif
       cJSON_AddNullToObject(args, "after");
       cJSON_AddNumberToObject(args, "limit", 4);
       handle({"sanitizador.clients", args, "selftest-clients"}, reply);

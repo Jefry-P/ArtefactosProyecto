@@ -13,7 +13,7 @@ Para cada consulta:
 3. **Resolvedor cifrado listo** (DoH, encargo D) → se reenvía y se espera.
 4. **Sin resolvedor cifrado** → `SERVFAIL`, contador `dns_failures`, evento `failed`/`unavailable`. **Nunca se reenvía DNS plano**.
 
-Mientras falte el encargo D, todo nombre permitido y no cacheado devuelve `SERVFAIL`. Es el comportamiento exigido: sin DoH no hay resolución.
+Con el encargo D el resolvedor es [DoH](sanitizador-doh.md). Si no está configurado o está caído, todo nombre permitido y no cacheado devuelve `SERVFAIL`: sin DoH no hay resolución.
 
 ## Órdenes (solo BLE)
 
@@ -47,6 +47,7 @@ Las reglas se pueden cambiar con la pasarela en marcha; se aplican al instante.
 - Paquetes malformados (cabecera parcial se descarta; pregunta cortada, bytes sobrantes, `TC`, opcode distinto, compresión hacia delante o en ciclo, nombres > 255 octetos) → `FORMERR`, sin bloquear el control.
 - Clase distinta de `IN` → `NOTIMP`, no se reenvía.
 - Los sockets se atan a la IP del AP y solo se aceptan orígenes de su subred: la red de salida no puede usar este DNS.
+- La tarea del servidor tiene su pila en PSRAM, para dejar la RAM interna a Wi-Fi y TLS.
 - Salir del modo o `gateway_stop` cierra los sockets. `stopped()` espera a que la tarea termine.
 
 ## Eventos y métricas
