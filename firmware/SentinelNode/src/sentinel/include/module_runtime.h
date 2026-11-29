@@ -73,6 +73,9 @@ public:
   bool napt(bool b) override {
     return allowed() && mode == Profile::Sanitizador && radio.napt(b);
   }
+  bool stop_ap() override {
+    return allowed() && mode == Profile::Sanitizador && radio.stop_ap();
+  }
   esp_netif_obj *sta_netif() const override {
     return allowed() ? radio.sta_netif() : nullptr;
   }
@@ -105,5 +108,6 @@ struct Envelope;
 // Solo el supervisor persiste. El evento debe quedar durable antes de intentar
 // entregarlo; los reintentos leen Journal::read sin volver a crear el evento.
 const char *persist_module_event(Journal &, const ModuleOutput &,
-                                 const Envelope &, char out[MaxMessage + 1]);
+                                 const Envelope &, char out[MaxMessage + 1],
+                                 Journal::RecordObserver = nullptr);
 } // namespace sentinel

@@ -61,7 +61,7 @@ const coverage = add('V2Coverage',obj({channel:nullable(channel),pause_reason:pa
 const service = add('V2ServiceState',union(obj({available:{const:false},status:{const:'unavailable'}}),obj({available:{const:true},status:en('stopped','starting','running','error')})));
 const evidence = (name,values) => add(name,{...list(en(...values),8,1),uniqueItems:true});
 const detectionEvidence = evidence('V2DetectionEvidence',['deauth_rate','disassoc_rate','disconnect_sequence','same_ssid','different_bssid','channel_change','rssi_change','security_downgrade','pmf_change','unsolicited_probe_response','multiple_ssids','passive_only']);
-const auditEvidence = evidence('V2AuditEvidence',['dns_answer','dns_timeout','dns_mismatch','https_valid','tls_invalid','https_timeout','portal_redirect','portal_content_mismatch','portal_unreachable','no_upstream','not_run']);
+const auditEvidence = evidence('V2AuditEvidence',['dns_answer','dns_timeout','dns_mismatch','https_valid','tls_invalid','https_timeout','portal_redirect','portal_content_mismatch','portal_unreachable','portal_clear','no_upstream','not_run']);
 const ceboEvidence = evidence('V2CeboEvidence',['connection_observed','canonical_access','auth_attempt','input_observed','repeated_connections','repeated_access','repeated_auth','rate_threshold','idle_timeout','peer_closed','capacity_limit']);
 const auditCheck = add('V2AuditCheck',obj({status:en('ok','warning','failed','inconclusive'),evidence:auditEvidence,response_ms:nullable(N)}));
 const audit = add('V2AuditResult',obj({job_id:ID,dns:auditCheck,https:auditCheck,portal:auditCheck,connectivity:en('online','limited','offline','unknown'),completed_uptime_ms:N}));
@@ -84,7 +84,7 @@ const modules = {
  idle:add('V2IdleModule',obj({kind:{const:'idle'}})),
  escudo:add('V2EscudoModule',obj({kind:{const:'escudo'},scan_status:en('idle','running','complete','error'),scan_id:nullable(ID),target:nullable(target),capture_status:capture,coverage})),
  sanitizador:add('V2SanitizadorModule',obj({kind:{const:'sanitizador'},upstream:link,audit_status:en('idle','running','complete','error'),audit_job_id:nullable(ID),gateway_status:en('stopped','starting','running','degraded','error'),ap:service,dhcp:service,nat:service,dns:service,doh:service,client_count:N,rule_count:integer(32)})),
- cebo:add('V2CeboModule',obj({kind:{const:'cebo'},http:service,telnet:service,active_connections:integer(6),max_connections:integer(6,1),idle_timeout_ms:integer(60000,1000)}))
+ cebo:add('V2CeboModule',obj({kind:{const:'cebo'},http:service,telnet:service,active_connections:integer(6),max_connections:integer(6,1),idle_timeout_ms:integer(60000,1000),lan_ipv4:nullable(ip)},['lan_ipv4']))
 };
 // A running gateway only describes the complete IPv4 pipeline. It is no claim
 // about IPv6, external DNS, or notification delivery.

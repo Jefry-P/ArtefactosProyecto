@@ -116,12 +116,16 @@ class Journal {
   uint64_t slots[RingSize] = {};
 
 public:
+  // Vista prestada durante la llamada. La recuperación visita por ranura y
+  // append notifica solo después de confirmar la escritura.
+  using RecordObserver = void (*)(const cJSON &record, uint64_t cursor);
   bool degraded = false;
   uint64_t highest = 0;
   explicit Journal(Store &s, size_t cap = RingSize)
       : store(s), capacity(cap <= RingSize && cap ? cap : RingSize) {}
-  void recover();
-  bool append(const char *event, size_t n, uint64_t cursor);
+  void recover(RecordObserver = nullptr);
+  bool append(const char *event, size_t n, uint64_t cursor,
+              RecordObserver = nullptr);
   bool read(uint64_t cursor, char *out, size_t *n);
   uint64_t first() const;
   size_t count() const;

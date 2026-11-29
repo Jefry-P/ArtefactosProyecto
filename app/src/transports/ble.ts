@@ -5,7 +5,7 @@ import {
   type AnyMessage, type AnyMetadata,
 } from '@sentinel/contracts';
 import type {Transport, TransportSink, TransportStatus} from './types';
-import {isOrphanFragment, dropReason} from './fragments';
+import {isOrphanFragment} from './fragments';
 
 type BleBridge = Pick<typeof BluetoothLe, 'initialize' | 'isEnabled' | 'requestEnable' | 'requestDevice' |
   'addListener' | 'connect' | 'isBonded' | 'createBond' | 'startNotifications' | 'read' | 'write' | 'disconnect'>;
@@ -122,24 +122,28 @@ export class BleTransport implements Transport {
   }
 
   private receive(session: BleSession, nodeId: string, value: string | DataView | undefined) {
+    let message: AnyMessage;
     try {
       const packet = bytes(value);
       // Tail of a transfer whose start this session never saw: nothing to decode, nothing to report.
       if (isOrphanFragment(packet, session.assemblyTimer !== undefined)) return;
       session.assemblyTimer ??= setTimeout(() => {
         this.resetAssembly(session);
-        this.sink.error('BLE: expiró un mensaje incompleto; vuelve a consultar estado.');
+        this.sink.bleNotification('incomplete');
       }, TRANSFER_TIMEOUT);
       const complete = session.assembler.push(packet, performance.now());
       if (!complete) return;
       this.resetAssembly(session);
-      const message = decodeAnyMessage(complete);
-      if (message.device_id !== nodeId) throw new Error('wrong_node');
-      this.sink.message(message, 'ble', false);
-    } catch (error) {
+      message = decodeAnyMessage(complete);
+      if (message.device_id !== nodeId || message.type === 'command') throw new Error('unexpected_notification');
+    } catch {
       this.resetAssembly(session);
-      this.sink.error(`BLE: mensaje inválido descartado (${dropReason(error)}); consulta estado o repite recuperación.`);
+      this.sink.bleNotification('invalid');
+      return;
+
     }
+    this.sink.bleNotification(null);
+    this.sink.message(message, 'ble', false);
   }
 
   private resetAssembly(session: BleSession) {

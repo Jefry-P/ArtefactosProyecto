@@ -34,6 +34,7 @@ export class NodeController {
     if(before.links[c]==='connected'&&status!=='connected'&&before.commands.some(command=>
      !isSessionQuery(command.operation)&&['sending','pending','accepted'].includes(command.status)))this.reconcile();
    },error:e=>this.store.getState().setError(e),
+   bleNotification:issue=>this.store.getState().setBleNotification(issue),
    metadata:m=>this.store.getState().noteMetadata(m,this.now()),
    message:(m,c,retained)=>{
     const session=this.bleSession;

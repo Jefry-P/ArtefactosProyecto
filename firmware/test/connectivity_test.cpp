@@ -1,6 +1,7 @@
 #include "../SentinelNode/src/sentinel/include/network.h"
 #include "../SentinelNode/src/sentinel/include/module_runtime.h"
 #include "../SentinelNode/src/sentinel/include/mqtt_diagnostics.h"
+#include "../SentinelNode/src/sentinel/include/oled_view.h"
 #include "../SentinelNode/src/sentinel/include/sentinel.h"
 #include "../SentinelNode/src/sentinel/include/wire.h"
 #include "http_parser.h"
@@ -126,6 +127,46 @@ void expect_provisioned(const sentinel::Runtime &state,
   assert(serialized && !strstr(serialized, "fixture-wifi") &&
          !strstr(serialized, "broker.example") && !strstr(serialized, "own-lab"));
   cJSON_free(serialized);
+  char wire[sentinel::MaxMessage + 1];
+  assert(sentinel::serialize(message, wire));
+}
+uint32_t ipv4_wire_order(uint8_t first, uint8_t second, uint8_t third,
+                         uint8_t fourth) {
+  const uint8_t bytes[] = {first, second, third, fourth};
+  uint32_t address;
+  memcpy(&address, bytes, sizeof(address));
+  return address;
+}
+void expect_lan_ipv4(const sentinel::Runtime &state,
+                     const sentinel::ModuleSupervisor &supervisor,
+                     const sentinel::Network &network, const char *expected,
+                     const char *expected_screen = nullptr) {
+  auto payload = sentinel::module_state_payload(
+      state, supervisor, "connected", network.wifi_state, network.mqtt_state,
+      false, true, true, false, network.mqtt_discovery_state(),
+      network.cebo_lan_ipv4());
+  const auto module = cJSON_GetObjectItemCaseSensitive(payload, "module");
+  const auto address = cJSON_GetObjectItemCaseSensitive(module, "lan_ipv4");
+  if (expected)
+    assert(cJSON_IsString(address) && !strcmp(address->valuestring, expected));
+  else if (state.profile == sentinel::Profile::Cebo)
+    assert(cJSON_IsNull(address));
+  else
+    assert(!address && !network.cebo_lan_ipv4());
+  if (expected_screen) {
+    sentinel::OledStatus status{state};
+    status.module = module;
+    status.wifi = network.wifi_state;
+    status.mqtt = network.mqtt_state;
+    status.discovery = network.mqtt_discovery_state();
+    status.configured = network.connectivity_configured();
+    status.cebo_lan_ipv4 = network.cebo_lan_ipv4();
+    const auto frame = sentinel::OledView{}.frame(status, 0);
+    assert(!strcmp(frame.lines[3], expected_screen));
+  }
+  const auto message = sentinel::envelope(
+      {"fixture-node", "fixture-boot", 1, 100, nullptr, "unknown", 2}, "state",
+      payload);
   char wire[sentinel::MaxMessage + 1];
   assert(sentinel::serialize(message, wire));
 }
@@ -500,10 +541,12 @@ int main() {
   assert(!automatic_supervisor.transition(automatic_supervisor.next(), 2001));
   wifi_address = 0;
   automatic_reboot.tick(2002, false);
+  expect_lan_ipv4(automatic_state, automatic_supervisor, automatic_reboot, nullptr, "");
   assert(queries == 0 && !strcmp(automatic_reboot.mqtt_discovery_state(), "idle"));
-  wifi_address = 1;
+  wifi_address = ipv4_wire_order(192, 0, 2, 17);
   fail_query = true;
   automatic_reboot.tick(2003, false);
+  expect_lan_ipv4(automatic_state, automatic_supervisor, automatic_reboot, "192.0.2.17");
   assert(queries == 1 && !strcmp(automatic_reboot.mqtt_discovery_state(), "failed"));
   fail_query = false;
   assert(!automatic_reboot.retry_mqtt());
@@ -552,10 +595,12 @@ int main() {
   start_search();
   // Reprovision is not required for a new IP or mode entry. A late result
   // from the old IP must not be used, even if a broker is still announced.
-  wifi_address = 2;
+  wifi_address = ipv4_wire_order(198, 51, 100, 209);
   finish_query(&first.result, 1);
   automatic_reboot.tick(now++, false); // No processed Wi-Fi event yet.
   assert(!query_pending && mqtt_starts == 1);
+  expect_lan_ipv4(automatic_state, automatic_supervisor, automatic_reboot,
+                  "198.51.100.209", "IP 198.51.100.209");
   automatic_reboot.tick(now++, false);
   assert(query_pending && mqtt_starts == 1);
   Announcement repeated("sENTINEL TWO", 12);
@@ -578,12 +623,30 @@ int main() {
   automatic_reboot.tick(now++, false);
   assert(automatic_reboot.connected() && !strcmp(automatic_reboot.mqtt_state, "connected"));
   assert(!strcmp(automatic_reboot.mqtt_discovery_state(), "found"));
-  automatic_reboot.wifi_down();
+  automatic_reboot.wifi_up(); // Renewal with the same IPv4 keeps the MQTT session.
+  assert(automatic_reboot.connected());
+  expect_lan_ipv4(automatic_state, automatic_supervisor, automatic_reboot, "198.51.100.209");
+  wifi_address = ipv4_wire_order(203, 0, 113, 17);
+  automatic_reboot.wifi_up(); // A changed lease stops the previous MQTT session.
   assert(!automatic_reboot.connected() && mqtt_stopped);
+  expect_lan_ipv4(automatic_state, automatic_supervisor, automatic_reboot,
+                  "203.0.113.17", "IP 203.0.113.17");
+  wifi_address = 0;
+  automatic_reboot.wifi_lost_ip();
+  assert(!automatic_reboot.connected() && mqtt_stopped);
+  expect_lan_ipv4(automatic_state, automatic_supervisor, automatic_reboot,
+                  nullptr, "REINTENTANDO WIFI");
+  wifi_address = ipv4_wire_order(203, 0, 113, 27);
+  automatic_reboot.wifi_up();
+  expect_lan_ipv4(automatic_state, automatic_supervisor, automatic_reboot,
+                  "203.0.113.27", "IP 203.0.113.27");
   automatic_reboot.tick(now++, false);
   assert(query_pending); // STA has another valid lease in the host fixture.
+  automatic_reboot.wifi_down();
+  expect_lan_ipv4(automatic_state, automatic_supervisor, automatic_reboot, nullptr);
   assert(!automatic_supervisor.transition(Profile::Idle, now++));
   assert(query_pending && automatic_reboot.network_released()); // No synchronous DNS wait.
+  expect_lan_ipv4(automatic_state, automatic_supervisor, automatic_reboot, nullptr);
   assert(!strcmp(automatic_reboot.mqtt_discovery_state(), "idle"));
   finish_query(&first.result, 1);
   automatic_reboot.tick(now++, false);

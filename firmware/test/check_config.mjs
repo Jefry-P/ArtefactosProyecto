@@ -19,7 +19,7 @@ for (const key of ['CONFIG_ESP_PHY_INIT_DATA_IN_PARTITION','CONFIG_BT_NIMBLE_SM_
   assert(!config.includes('#define '+key+' '),key);
 const application = capture('c++',['-dM','-E','-x','c++','-include',join(sketch,'SentinelConfig.h'),'-'],{input:''});
 for (const [key,value] of Object.entries({SENTINEL_SDA:'8',SENTINEL_SCL:'9',SENTINEL_BUTTON:'4',
-  SENTINEL_OLED_ADDRESS:'0x3c',SENTINEL_MODULE_ESCUDO:'1',SENTINEL_MODULE_SANITIZADOR:'0',SENTINEL_MODULE_CEBO:'0'}))
+  SENTINEL_OLED_ADDRESS:'0x3c',SENTINEL_MODULE_ESCUDO:'1',SENTINEL_MODULE_SANITIZADOR:'0',SENTINEL_MODULE_CEBO:'1'}))
   assert(new RegExp('^#define '+key+' '+value+'$','m').test(application),key);
 const partitions = [];
 let last = 0x9000;

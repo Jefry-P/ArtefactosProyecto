@@ -1,13 +1,20 @@
+import 'fake-indexeddb/auto';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {dataViewToHexString} from '@capacitor-community/bluetooth-le';
 import {decodeAnyMessage, encodeAnyMessage, fragmentMessage} from '@sentinel/contracts';
 import {BleTransport} from '../src/transports/ble';
-import type {NodeCommand, NodeState} from '../src/protocol';
-import type {TransportSink} from '../src/transports/types';
+import type {NodeAck, NodeCommand, NodeMessage, NodeState} from '../src/protocol';
+import type {BleNotificationIssue, TransportSink} from '../src/transports/types';
+import {createNodeStore} from '../src/store';
+import {NodeController} from '../src/controller';
+import {EventJournal} from '../src/journal';
+import {MqttTransport} from '../src/transports/mqtt';
 
 const state = decodeAnyMessage(readFileSync(new URL('../../contracts/fixtures/v2/states/idle.valid.json', import.meta.url))) as NodeState;
+const lanState = decodeAnyMessage(readFileSync(new URL('../../contracts/fixtures/v2/states/cebo-lan.valid.json', import.meta.url))) as NodeState;
+const rejection = decodeAnyMessage(readFileSync(new URL('../../contracts/fixtures/v2/acks/rejected.valid.json', import.meta.url))) as NodeAck;
 const command = decodeAnyMessage(readFileSync(new URL('../../contracts/fixtures/v2/commands/get_state.valid.json', import.meta.url))) as NodeCommand;
 const metadata = {version: state.version, device_id: state.device_id, boot_id: state.boot_id, revision: state.payload.revision,
   uptime_ms: state.uptime_ms, max_message_bytes: 2048};
@@ -17,11 +24,13 @@ const never = () => new Promise<never>(() => {});
 function setup() {
   const statuses: string[] = [];
   const errors: string[] = [];
+  const notifications: (BleNotificationIssue | null)[] = [];
   const messages: string[] = [];
   const listeners = new Map<string, (event: {value: string | DataView}) => void>();
   const sink: TransportSink = {
     status: (_, status) => statuses.push(status),
     error: error => errors.push(error),
+    bleNotification: issue => notifications.push(issue),
     message: message => messages.push(message.message_id),
     metadata: () => {},
   };
@@ -42,7 +51,7 @@ function setup() {
     assert.ok(listener, `falta listener nativo ${prefix}`);
     return listener;
   };
-  return {transport: new BleTransport(sink, bridge, () => 'android'), bridge, statuses, errors, messages, listeners, nativeEvent, readResult};
+  return {transport: new BleTransport(sink, bridge, () => 'android'), bridge, statuses, errors, notifications, messages, listeners, nativeEvent, readResult};
 }
 
 function frame(listener: ReturnType<ReturnType<typeof setup>['nativeEvent']>, packet: Uint8Array) {
@@ -126,4 +135,64 @@ test('a bridge call without a response or loss callback times out and releases t
   await s.transport.connect();
   assert.equal(s.statuses.at(-1), 'connected');
   await s.transport.disconnect();
+});
+
+test('malformed, unexpected and valid BLE notifications leave the connected session usable', {timeout:3000}, async t => {
+  const s = setup();
+  const store = createNodeStore();
+  const controller = new NodeController(store, new EventJournal(), sink => ({
+    ble: new BleTransport(sink, s.bridge, () => 'android'),
+    mqtt: new MqttTransport(sink),
+  }));
+  await controller.connectBle();
+  t.after(() => controller.ble.disconnect());
+  store.getState().setError('Error independiente');
+  const notify = s.nativeEvent('notification|');
+  notify({value: ''});
+  assert.equal(store.getState().bleNotification, 'invalid');
+  assert.equal(store.getState().links.ble, 'connected');
+  assert.equal(store.getState().error, 'Error independiente');
+  const sendNotification = (message: NodeMessage, transferId: number) => {
+    for (const packet of fragmentMessage(encodeAnyMessage(message), transferId, 23)) frame(notify, packet);
+  };
+  sendNotification({...state, device_id: 'different-device'}, 1);
+  sendNotification(command, 2);
+  assert.equal(store.getState().bleNotification, 'invalid');
+  assert.equal(store.getState().snapshot, null);
+  assert.equal((await controller.ble.readMetadata()).device_id, state.device_id);
+  const rejectedId = await controller.send({operation:'get_state',args:{}}, 'ble');
+  const rejected = new Promise<void>(resolve => controller.observeMessages(message => {
+    if(message.type==='ack')resolve();
+  }));
+  sendNotification({...rejection, payload:{...rejection.payload, command_id:rejectedId}}, 3);
+  await rejected;
+  assert.equal(store.getState().commands.find(item => item.id===rejectedId)?.error, 'invalid_state');
+  assert.equal(store.getState().bleNotification, null);
+  notify({value: ''});
+  const delivered = new Promise<void>(resolve => controller.observeMessages(() => resolve()));
+  sendNotification(lanState, 4);
+  await delivered;
+  const snapshot=store.getState().snapshot;
+  assert.equal(snapshot?.message_id, lanState.message_id);
+  assert.ok(snapshot?.version===2&&snapshot.payload.profile==='cebo');
+  assert.equal(snapshot.payload.module.lan_ipv4, '192.0.2.24');
+  assert.equal(store.getState().bleNotification, null);
+  assert.equal(store.getState().error, 'Error independiente');
+  assert.equal(store.getState().links.ble, 'connected');
+});
+
+test('an incomplete BLE notification times out without disconnecting', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const s = setup();
+  await s.transport.connect();
+  t.after(() => s.transport.disconnect());
+  const notify = s.nativeEvent('notification|');
+  frame(notify, fragmentMessage(encodeAnyMessage(state), 1, 23)[0]);
+  t.mock.timers.tick(10000);
+  assert.deepEqual(s.notifications, ['incomplete']);
+  assert.deepEqual(s.errors, []);
+  assert.equal(s.statuses.at(-1), 'connected');
+  for (const packet of fragmentMessage(encodeAnyMessage(state), 2, 23)) frame(notify, packet);
+  assert.deepEqual(s.notifications, ['incomplete', null]);
+  assert.deepEqual(s.messages, [state.message_id]);
 });

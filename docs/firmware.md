@@ -123,7 +123,7 @@ Un único supervisor valida autorización, boot, vigencia, duplicados y revisió
 - Cebo obtiene STA/MQTT del gestor cuando su implementación se registre; HTTP/Telnet son responsabilidad de ese módulo.
 - Sanitizador solicita STA o STA+AP y NAPT mediante la misma API cuando se implemente; no crea otro driver ni anuncia protección inexistente.
 
-El botón corto rota únicamente modos registrados. Mantener 3 s abre 120 s de emparejamiento; al liberar no dispara además la acción corta. SSD1306 utiliza `esp_lcd`/I2C, sin LVGL, y muestra estado/error o passkey. Las alertas recientes en OLED mantienen su asignación en `sentinel-integracion-tres-modos`; la migración no las declara implementadas.
+El botón corto rota por los modos registrados. Mantenerlo 3 s abre 120 s de emparejamiento y al soltarlo no rota de modo. La SSD1306 de 128×32 usa `esp_lcd`/I2C y muestra el estado del modo activo, sus enlaces y los diagnósticos. Una alerta real confirmada abre su resumen durante 5 s. Después vuelve al estado y alterna 12 s de estado con 5 s de consulta local de la última alerta o `SIN ALERTAS`. El código BLE tiene prioridad y el emparejamiento exige que el código se haya mostrado. La [verificación del cambio OLED](../openspec/changes/sentinel-oled-panel/verification.md) registra la comprobación de software y la aceptación física pendiente.
 
 ## Comprobaciones focalizadas
 
