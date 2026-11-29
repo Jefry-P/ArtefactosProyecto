@@ -5,6 +5,7 @@
 #include "../../SentinelNode/src/sanitizador/include/gateway.hpp"
 #include "../../SentinelNode/src/sanitizador/include/sanitizador.hpp"
 #include "dns_server_stub.hpp"
+#include "audit_stub.hpp"
 #include "doh_transport_stub.hpp"
 #include "stubs/nvs.h"
 #include <cstdio>
@@ -125,6 +126,8 @@ struct FakeResources final : ModuleResources {
   uint64_t dropped() const override { return 0; }
 };
 struct FakeContext final : ModuleContext {
+  uint32_t clock_revision = 1;
+  uint32_t utc_revision() const override { return clock_revision; }
   FakeResources radio;
   uint64_t now = 1000;
   std::vector<std::string> events, details;
@@ -281,7 +284,11 @@ int main(int argc, char **argv) {
     core.stop();
     CHECK(!core.take(job, cfg, gen) && !core.ready()); // stop vacía la cola
     core.start();
-    core.finish(job, UpstreamStatus::Ok, now);
+    CHECK(!core.finish(job, UpstreamStatus::Ok, now));
+    CHECK(core.health() == DohCore::Health::Starting);
+    core.tick();
+    CHECK(core.take(job, cfg, gen) && job.probe);
+    CHECK(core.finish(job, UpstreamStatus::Ok, now));
     CHECK(core.health() == DohCore::Health::Running &&
           core.retry_ms() == DohMinRetryMs && core.ready());
     // Reconfigurar: generación nueva para recrear el cliente TLS.
@@ -385,19 +392,32 @@ int main(int argc, char **argv) {
     CHECK(field(m, "doh", "status") == "starting");
     RadioEvent up;
     up.kind = RadioEvent::Kind::GotIp;
+    strcpy(up.upstream_ssid, "LAB");
     parse_ipv4("192.168.1.20", up.ipv4);
     parse_ipv4("255.255.255.0", up.netmask);
     ctx.radio.push(up);
     m.tick(ctx.now);
     // NAT y DNS en marcha, DoH aún sin confirmar: no se anuncia protegida.
     CHECK(field(m, "gateway_status") == "degraded");
-    // Sondeo DoH correcto → protección completa.
+    // El sondeo DoH acredita únicamente el resolvedor.
     DohCore &core = *doh_transport_stub::core;
     DohCore::Job job;
     DohConfig cfg;
     uint32_t gen;
     CHECK(core.take(job, cfg, gen) && job.probe);
     core.finish(job, UpstreamStatus::Ok, now);
+    CHECK(field(m, "gateway_status") == "degraded");
+    const char *targets = R"({"dns_name":"lab.example","https_url":"https://lab.example/","portal_url":"http://lab.example/"})";
+    audit_stub::dns = {true, true, false, 10};
+    audit_stub::https.kind = audit_stub::portal.kind = HttpOutcome::Kind::Response;
+    audit_stub::https.status = 200;
+    audit_stub::portal.status = 302;
+    CHECK(command(m, "sanitizador.audit", targets).job);
+    m.tick(ctx.now);
+    CHECK(field(m, "audit_status") == "complete" && field(m, "gateway_status") == "degraded");
+    audit_stub::portal.status = 204;
+    CHECK(command(m, "sanitizador.audit", targets).job);
+    m.tick(ctx.now);
     CHECK(field(m, "doh", "status") == "running" &&
           field(m, "gateway_status") == "running");
     {
@@ -405,6 +425,12 @@ int main(int argc, char **argv) {
       m.snapshot(s);
       save(out, "state_protected.json", s.state);
     }
+    ++ctx.clock_revision;
+    CHECK(field(m, "gateway_status") == "degraded");
+    m.tick(ctx.now);
+    CHECK(command(m, "sanitizador.audit", targets).job);
+    m.tick(ctx.now);
+    CHECK(field(m, "gateway_status") == "running");
     // Consulta de cliente por la ruta completa: DNS → DoH → respuesta.
     size_t len = 0;
     auto q = query(0x5151, "www.example.com");
@@ -438,12 +464,32 @@ int main(int argc, char **argv) {
     m.tick(ctx.now);
     CHECK(field(m, "gateway_status") == "running" &&
           has_status(ctx, "recovered"));
+    ++up.gateway;
+    ctx.radio.push(up);
+    m.tick(ctx.now);
+    CHECK(field(m, "gateway_status") == "degraded");
+    CHECK(command(m, "sanitizador.audit", targets).job);
+    m.tick(ctx.now);
+    CHECK(field(m, "gateway_status") == "running");
     // Upstream caído: aunque DoH esté sano, no se anuncia protegida.
     RadioEvent down;
     down.kind = RadioEvent::Kind::Disconnected;
     ctx.radio.push(down);
     m.tick(ctx.now);
     CHECK(field(m, "gateway_status") == "degraded");
+    RadioEvent wrong = up;
+    strcpy(wrong.upstream_ssid, "OTRA");
+    ctx.radio.push(wrong);
+    m.tick(ctx.now);
+    CHECK(field(m, "upstream") != "connected");
+    ctx.radio.push(up);
+    m.tick(ctx.now);
+    CHECK(field(m, "upstream") == "connected" && field(m, "gateway_status") == "degraded");
+    CHECK(command(m, "sanitizador.audit", targets).job);
+    ctx.radio.push(down);
+    ctx.radio.push(up);
+    m.tick(ctx.now);
+    CHECK(field(m, "gateway_status") == "degraded" && field(m, "audit_status") == "error");
     // Reconfigurar DoH con la pasarela en marcha: vuelve a "starting".
     CHECK(!command(m, "sanitizador.configure_doh",
                    doh_args("https://dns2.example/dns-query"))
@@ -452,6 +498,48 @@ int main(int argc, char **argv) {
     // Parada: trabajadores TLS liberados.
     CHECK(!command(m, "sanitizador.gateway_stop", "{}").error);
     CHECK(!doh_transport_stub::alive && field(m, "doh", "status") == "stopped");
+    CHECK(command(m, "sanitizador.audit", targets).job);
+    m.tick(ctx.now);
+    CHECK(field(m, "audit_status") == "complete");
+    CHECK(!command(m, "sanitizador.configure_upstream",
+                   R"({"ssid":"LAB-2","wifi_password":"example-only"})").error);
+    CHECK(field(m, "audit_status") == "idle");
+    ctx.radio.push(up); // evento atrasado de LAB
+    m.tick(ctx.now);
+    CHECK(field(m, "upstream") == "connecting");
+    strcpy(up.upstream_ssid, "LAB-2");
+    ctx.radio.push(up);
+    m.tick(ctx.now);
+    CHECK(field(m, "upstream") == "connected");
+    // Los dobles mantienen viva primero la tarea DNS y luego la tarea TLS.
+    dns_server_stub::alive = true;
+    doh_transport_stub::alive = true;
+    int starts = dns_server_stub::starts;
+    CHECK(is(command(m, "sanitizador.gateway_start", "{}"), "busy"));
+    dns_server_stub::alive = false;
+    CHECK(is(command(m, "sanitizador.gateway_start", "{}"), "busy"));
+    CHECK(dns_server_stub::starts == starts);
+    doh_transport_stub::alive = false;
+    CHECK(!command(m, "sanitizador.gateway_start", "{}").error);
+    CHECK(dns_server_stub::running && doh_transport_stub::alive);
+    CHECK(!command(m, "sanitizador.gateway_stop", "{}").error);
+    dns_server_stub::start_ok = doh_transport_stub::start_ok = false;
+    CHECK(!command(m, "sanitizador.gateway_start", "{}").error);
+    m.tick(ctx.now);
+    CHECK(field(m, "dns", "status") == "error" && field(m, "doh", "status") == "error");
+    CHECK(field(m, "gateway_status") == "degraded");
+    CHECK(!command(m, "sanitizador.gateway_stop", "{}").error);
+    dns_server_stub::start_ok = doh_transport_stub::start_ok = true;
+    dns_server_stub::bind_pending = true;
+    CHECK(!command(m, "sanitizador.gateway_start", "{}").error);
+    CHECK(field(m, "dns", "status") == "starting");
+    dns_server_stub::running = true;
+    m.tick(ctx.now);
+    CHECK(field(m, "dns", "status") == "running");
+    dns_server_stub::running = dns_server_stub::alive = false;
+    m.tick(ctx.now);
+    CHECK(field(m, "dns", "status") == "error");
+    dns_server_stub::bind_pending = false;
     m.request_stop();
     CHECK(m.stopped());
   }

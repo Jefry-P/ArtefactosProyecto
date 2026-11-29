@@ -3,7 +3,7 @@
 #include "../../SentinelNode/src/sanitizador/include/dns_server.hpp"
 #include "dns_server_stub.hpp"
 namespace dns_server_stub {
-bool start_ok = true, running = false, alive = false;
+bool bind_pending = false, start_ok = true, running = false, alive = false;
 int starts = 0, stops = 0;
 uint32_t ip = 0, mask = 0;
 sentinel::sanitizador::DnsEngine *engine = nullptr;
@@ -14,7 +14,8 @@ bool dns_server_start(DnsEngine &e, uint32_t ip, uint32_t mask) {
   dns_server_stub::engine = &e;
   dns_server_stub::ip = ip;
   dns_server_stub::mask = mask;
-  dns_server_stub::running = dns_server_stub::alive = dns_server_stub::start_ok;
+  dns_server_stub::alive = dns_server_stub::start_ok;
+  dns_server_stub::running = dns_server_stub::alive && !dns_server_stub::bind_pending;
   return dns_server_stub::start_ok;
 }
 void dns_server_stop() {

@@ -110,6 +110,10 @@ size_t doh_probe_query(uint8_t *out, size_t capacity) {
 
 void DohCore::configure(const DohConfig &c) {
   std::lock_guard<std::mutex> g(lock);
+  for (size_t i = 0; i < QueueSize; ++i)
+    if (used[i] && jobs[i].probe)
+      used[i] = false;
+  probe_outstanding = false;
   config = c;
   has_config = true;
   ++generation; // los trabajadores recrean su cliente TLS
@@ -125,6 +129,7 @@ bool DohCore::configured() const {
 
 void DohCore::start() {
   std::lock_guard<std::mutex> g(lock);
+  ++generation;
   active = true;
   state = Health::Starting;
   backoff = DohMinRetryMs;
@@ -194,24 +199,28 @@ bool DohCore::take(Job &out, DohConfig &cfg, uint32_t &gen) {
   if (best == QueueSize)
     return false;
   out = jobs[best];
+  out.generation = generation;
   used[best] = false;
   cfg = config;
   gen = generation;
   return true;
 }
 
-void DohCore::finish(const Job &job, UpstreamStatus status, uint64_t now) {
+bool DohCore::finish(const Job &job, UpstreamStatus status, uint64_t now) {
   std::lock_guard<std::mutex> g(lock);
+  if (!active || job.generation != generation)
+    return false;
   if (job.probe)
     probe_outstanding = false;
   if (status == UpstreamStatus::Ok) {
     state = Health::Running;
     backoff = DohMinRetryMs;
-    return;
+    return true;
   }
   state = Health::Error; // protección degradada, se informa en el estado
   retry_at = now + backoff;
   backoff = backoff * 2 > DohMaxRetryMs ? DohMaxRetryMs : backoff * 2;
+  return true;
 }
 
 void DohCore::tick() {

@@ -7,7 +7,7 @@
 //   -DSENTINEL_SANITIZADOR_SELFTEST=1 -include C:/artefactos/sanitizador_selftest.h
 // Ese archivo (fuera del repo) define:
 //   SELFTEST_SSID, SELFTEST_PASSWORD   red propia autorizada
-//   SELFTEST_EPOCH                     hora UTC aproximada (segundos)
+//   Confirmar UTC con set_time por BLE antes de la secuencia.
 //   SELFTEST_DNS, SELFTEST_PORTAL      destinos de la auditoría
 //   SELFTEST_HTTPS_OK, SELFTEST_HTTPS_BAD  un HTTPS válido y uno inválido
 // Opcional (encargo B): SELFTEST_AP_SSID y SELFTEST_AP_PASSWORD (8–63) para
@@ -21,7 +21,7 @@
 #endif
 #if SENTINEL_SANITIZADOR_SELFTEST
 #if !defined(SELFTEST_SSID) || !defined(SELFTEST_PASSWORD) ||                 \
-    !defined(SELFTEST_EPOCH) || !defined(SELFTEST_DNS) ||                       \
+    !defined(SELFTEST_DNS) ||                                                \
     !defined(SELFTEST_PORTAL) || !defined(SELFTEST_HTTPS_OK) ||                \
     !defined(SELFTEST_HTTPS_BAD)
 #error "Autoprueba activada sin C:/artefactos/sanitizador_selftest.h completo"

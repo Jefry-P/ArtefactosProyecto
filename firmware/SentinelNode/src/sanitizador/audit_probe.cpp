@@ -2,9 +2,11 @@
 // prueba enlaza un stub con resultados inyectados.
 #if defined(ESP_PLATFORM)
 #include "include/audit.hpp"
-#include "esp_crt_bundle.h"
+#include "include/certificate_time.hpp"
+#include "../sentinel_api/include/module_api.hpp"
+#include <HTTPClient.h>
+#include <NetworkClientSecure.h>
 #include "esp_http_client.h"
-#include "esp_tls_errors.h"
 #include "mbedtls/ssl.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -15,9 +17,7 @@
 #include <ctime>
 namespace sentinel::sanitizador {
 namespace {
-// 2025-01-01T00:00:00Z: antes de esto el reloj no es una referencia válida.
-constexpr time_t ValidClockFloor = 1735689600;
-constexpr size_t MaxBodyProbe = 256; // solo se cuentan bytes, no se guardan
+
 
 uint32_t elapsed_since(int64_t start_us) {
   int64_t ms = (esp_timer_get_time() - start_us) / 1000;
@@ -54,23 +54,119 @@ DnsOutcome probe_dns(const char *name) {
   return o;
 }
 
-HttpOutcome probe_http(const char *url) {
-  HttpOutcome o;
-  bool tls = !strncmp(url, "https://", 8);
-  // Sin hora válida no se intenta "aprobar" HTTPS: la vigencia no es
-  // verificable. Nunca se desactiva la verificación para obtener un ok.
-  if (tls && time(nullptr) < ValidClockFloor) {
-    o.kind = HttpOutcome::Kind::ClockUnknown;
-    return o;
+// HTTPClient opens its transport with connect(host, port, timeout) before
+// sending headers. Check the chain on that exact socket, including reconnects.
+class AuditTlsClient final : public NetworkClientSecure {
+  const ModuleContext &clock;
+  const std::atomic<bool> &cancel;
+  const int64_t started = esp_timer_get_time();
+
+public:
+  HttpOutcome::Kind failure = HttpOutcome::Kind::ConnectError;
+  AuditTlsClient(const ModuleContext &context, const std::atomic<bool> &stop)
+      : clock(context), cancel(stop) {
+    useBuiltinCACertBundle();
+    setHandshakeTimeout(AuditTimeoutMs / 1000);
   }
+  bool within_deadline() const {
+    return !cancel && elapsed_since(started) < AuditTimeoutMs;
+  }
+  int connect(const char *host, uint16_t port, int32_t timeout) override {
+    if (!within_deadline())
+      return 0;
+    if (!NetworkClientSecure::connect(host, port, timeout)) {
+      char msg[64];
+      int err = lastError(msg, sizeof(msg));
+      if (err == MBEDTLS_ERR_SSL_ALLOC_FAILED)
+        failure = HttpOutcome::Kind::ResourceError;
+      else if (err == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED)
+        failure = HttpOutcome::Kind::TlsError;
+      return 0;
+    }
+    if (mbedtls_ssl_get_verify_result(&sslclient->ssl_ctx) != 0) {
+      failure = HttpOutcome::Kind::TlsError;
+      stop();
+      return 0;
+    }
+    CertificateWindow window;
+    for (auto cert = getPeerCertificate(); cert; cert = cert->next)
+      window.include(cert->valid_from, cert->valid_to);
+    auto utc = utc_stamp(clock.utc_confirmed(), time(nullptr));
+    if (window.valid(utc) && within_deadline())
+      return 1;
+    failure = utc ? HttpOutcome::Kind::TlsError : HttpOutcome::Kind::ClockUnknown;
+    stop();
+    return 0;
+  }
+  int available() override {
+    return within_deadline() ? NetworkClientSecure::available() : 0;
+  }
+  uint8_t connected() override {
+    return within_deadline() && NetworkClientSecure::connected();
+  }
+};
+
+// For a portal only the distinction between an empty and nonempty body matters.
+class BodyPresence final : public Stream {
+public:
+  bool nonempty = false;
+  size_t write(const uint8_t *, size_t n) override {
+    nonempty |= n != 0;
+    return 0; // end the transfer after the first decoded bytes
+  }
+  size_t write(uint8_t) override { nonempty = true; return 0; }
+  int available() override { return 0; }
+  int read() override { return -1; }
+  int peek() override { return -1; }
+};
+
+HttpOutcome probe_https(const char *url, bool portal, const ModuleContext &clock,
+                        const std::atomic<bool> &cancel) {
+  HttpOutcome out;
+  if (!utc_stamp(clock.utc_confirmed(), time(nullptr))) {
+    out.kind = HttpOutcome::Kind::ClockUnknown;
+    return out;
+  }
+  int64_t start = esp_timer_get_time();
+  AuditTlsClient socket(clock, cancel);
+  HTTPClient http;
+  http.setConnectTimeout(AuditTimeoutMs);
+  http.setTimeout(AuditTimeoutMs);
+  http.setReuse(false);
+  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  if (!http.begin(socket, url)) {
+    out.kind = HttpOutcome::Kind::ResourceError;
+    return out;
+  }
+  out.status = http.GET();
+  out.kind = out.status > 0 ? HttpOutcome::Kind::Response : socket.failure;
+  if (portal && out.status >= 200 && out.status < 300 && out.status != 204) {
+    int size = http.getSize();
+    if (size >= 0)
+      out.body_bytes = size;
+    else {
+      BodyPresence body;
+      int n = http.writeToStream(&body);
+      out.body_bytes = body.nonempty;
+      if (!body.nonempty && n < 0)
+        out.kind = HttpOutcome::Kind::ConnectError;
+    }
+  }
+  out.elapsed_ms = elapsed_since(start);
+  if (out.elapsed_ms >= AuditTimeoutMs)
+    out.kind = HttpOutcome::Kind::Timeout;
+  http.end();
+  return out;
+}
+
+HttpOutcome probe_http_portal(const char *url) {
+  HttpOutcome o;
   esp_http_client_config_t cfg = {};
   cfg.url = url;
   cfg.timeout_ms = AuditTimeoutMs;
   cfg.disable_auto_redirect = true; // una redirección es evidencia de portal
   cfg.buffer_size = 512;
   cfg.buffer_size_tx = 512;
-  if (tls)
-    cfg.crt_bundle_attach = esp_crt_bundle_attach; // cadena + hostname + fecha
   auto client = esp_http_client_init(&cfg);
   if (!client) {
     o.kind = HttpOutcome::Kind::ConnectError;
@@ -81,30 +177,18 @@ HttpOutcome probe_http(const char *url) {
   if (err == ESP_OK && esp_http_client_fetch_headers(client) >= 0) {
     o.kind = HttpOutcome::Kind::Response;
     o.status = esp_http_client_get_status_code(client);
-    char *location = nullptr;
-    o.location = esp_http_client_get_header(client, "Location", &location) ==
-                     ESP_OK &&
-                 location && *location;
-    char scratch[64];
-    while (o.body_bytes < MaxBodyProbe) {
-      int n = esp_http_client_read(client, scratch, sizeof(scratch));
-      if (n <= 0)
-        break;
-      o.body_bytes += size_t(n);
+    if (o.status >= 200 && o.status < 300 && o.status != 204) {
+      char byte;
+      int n = esp_http_client_read(client, &byte, 1);
+      if (n > 0)
+        o.body_bytes = 1;
+      else if (n < 0 || !esp_http_client_is_complete_data_received(client))
+        o.kind = HttpOutcome::Kind::ConnectError;
     }
-    memset(scratch, 0, sizeof(scratch));
   } else {
-    int tls_code = 0, tls_flags = 0;
-    esp_err_t tls_err = esp_http_client_get_and_clear_last_tls_error(
-        client, &tls_code, &tls_flags);
     o.elapsed_ms = elapsed_since(start);
-    // Sin memoria para preparar TLS (mbedtls_ssl_setup -0x7F00): es un límite
-    // del dispositivo, no evidencia sobre el certificado del destino.
-    if (err == ESP_ERR_NO_MEM || tls_code == MBEDTLS_ERR_SSL_ALLOC_FAILED ||
-        tls_err == ESP_ERR_MBEDTLS_SSL_SETUP_FAILED)
+    if (err == ESP_ERR_NO_MEM)
       o.kind = HttpOutcome::Kind::ResourceError;
-    else if (tls && (tls_code || tls_flags))
-      o.kind = HttpOutcome::Kind::TlsError;
     else if (o.elapsed_ms >= AuditTimeoutMs || err == ESP_ERR_HTTP_EAGAIN ||
              err == ESP_ERR_TIMEOUT)
       o.kind = HttpOutcome::Kind::Timeout;
@@ -119,7 +203,7 @@ HttpOutcome probe_http(const char *url) {
 }
 } // namespace
 
-void run_audit_probes(AuditProbes &p, const std::atomic<bool> &cancel) {
+void run_audit_probes(AuditProbes &p, const std::atomic<bool> &cancel, const ModuleContext &clock) {
   p.dns = {};
   p.https = {};
   p.portal = {};
@@ -128,10 +212,12 @@ void run_audit_probes(AuditProbes &p, const std::atomic<bool> &cancel) {
   p.dns = probe_dns(p.targets.dns_name);
   if (cancel)
     return;
-  p.https = probe_http(p.targets.https_url);
+  p.https = probe_https(p.targets.https_url, false, clock, cancel);
   if (cancel)
     return;
-  p.portal = probe_http(p.targets.portal_url);
+  p.portal = !strncmp(p.targets.portal_url, "https://", 8)
+                 ? probe_https(p.targets.portal_url, true, clock, cancel)
+                 : probe_http_portal(p.targets.portal_url);
 }
 
 namespace {

@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+namespace sentinel { class ModuleContext; }
 namespace sentinel::sanitizador {
 // Límites iniciales del diseño: 5 s por prueba. La conexión STA previa tiene
 // su propio margen porque el gestor reintenta con backoff.
@@ -86,7 +87,7 @@ struct AuditProbes {
 };
 // Ejecuta DNS → HTTPS → portal con timeout. Entre pruebas consulta `cancel`;
 // las pendientes quedan NotRun. Bloquea: solo se llama desde la tarea worker.
-void run_audit_probes(AuditProbes &, const std::atomic<bool> &cancel);
+void run_audit_probes(AuditProbes &, const std::atomic<bool> &cancel, const ModuleContext &);
 // Lanza `entry(arg)` en una tarea propia. false si no hay memoria.
 bool spawn_audit_task(void (*entry)(void *), void *arg);
 } // namespace sentinel::sanitizador

@@ -56,7 +56,10 @@ bool send_all(int fd, const uint8_t *p, size_t n) {
 }
 
 bool recv_all(int fd, uint8_t *p, size_t n) {
+  const uint64_t deadline = now_ms() + TcpReadTimeoutMs;
   while (n) {
+    if (server.stop || now_ms() >= deadline)
+      return false;
     int r = recv(fd, p, n, 0);
     if (r <= 0)
       return false; // cierre, error o timeout de lectura
@@ -200,6 +203,8 @@ void task(void *) {
     int top = server.udp > server.tcp ? server.udp : server.tcp;
     timeval tv = {0, 50000}; // revisa parada, resultados y vencimientos
     int n = select(top + 1, &readable, nullptr, nullptr, &tv);
+    if (n < 0)
+      break;
     if (n > 0 && FD_ISSET(server.udp, &readable))
       handle_udp();
     if (n > 0 && FD_ISSET(server.tcp, &readable))
@@ -223,12 +228,8 @@ void task(void *) {
 } // namespace
 
 bool dns_server_start(DnsEngine &engine, uint32_t ip, uint32_t mask) {
-  // Parada anterior aún en curso (gateway_stop + gateway_start seguidos).
-  for (int i = 0; i < 60 && server.alive && server.stop; ++i)
-    vTaskDelay(pdMS_TO_TICKS(5));
-  dns_server_stopped(); // libera la tarea anterior si ya terminó
-  if (server.alive)
-    return server.running && !server.stop;
+  if (!dns_server_stopped())
+    return false;
   if (!server.rx)
     server.rx = static_cast<uint8_t *>(heap_caps_malloc(
         DnsMaxResponse + 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -262,16 +263,13 @@ bool dns_server_start(DnsEngine &engine, uint32_t ip, uint32_t mask) {
     server.alive = false;
     return false;
   }
-  // Espera breve a que los sockets queden atados para informar el estado.
-  for (int i = 0; i < 20 && server.alive && !server.running; ++i)
-    vTaskDelay(pdMS_TO_TICKS(5));
-  return server.running;
+  return true; // el supervisor observa el bind desde tick()
 }
 
 void dns_server_stop() { server.stop = true; }
 bool dns_server_running() { return server.running; }
 bool dns_server_stopped() {
-  if (server.alive)
+  if (server.alive || (server.task && eTaskGetState(server.task) != eSuspended))
     return false;
   if (server.task) { // terminada y suspendida: se libera su pila
     if (server.caps)

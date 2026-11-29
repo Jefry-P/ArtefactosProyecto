@@ -4,7 +4,7 @@
 // alimenta el DnsEngine. En host se enlaza un stub.
 #include "dns_engine.hpp"
 namespace sentinel::sanitizador {
-// IPs en orden de red. Crea la tarea; false si no hay memoria o sockets.
+// IPs en orden de red. Acepta el arranque; running() confirma los sockets.
 bool dns_server_start(DnsEngine &, uint32_t ap_ipv4, uint32_t ap_netmask);
 void dns_server_stop();      // pide parada; la tarea cierra sockets y sale
 bool dns_server_running();   // sockets atados y atendiendo

@@ -12,7 +12,7 @@ namespace sentinel::sanitizador {
 uint64_t doh_now_ms() { return doh_transport_stub::now; }
 bool doh_ca_parses(const char *) { return doh_transport_stub::ca_ok; }
 void doh_transport_wake() { ++doh_transport_stub::wakes; }
-bool doh_transport_start(DohCore &c) {
+bool doh_transport_start(DohCore &c, const ModuleContext &) {
   ++doh_transport_stub::starts;
   doh_transport_stub::core = &c;
   doh_transport_stub::alive = doh_transport_stub::start_ok;

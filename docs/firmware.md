@@ -66,7 +66,7 @@ El usuario aprobó hasta **tres teléfonos recordados**. Si había cuatro víncu
 
 ## Configuración y módulos
 
-Editar [SentinelConfig.h](../firmware/SentinelNode/SentinelConfig.h) para pines y flags de aplicación. Escudo está habilitado. Mantener Sanitizador/Cebo en 0 hasta incorporar sus implementaciones reales; activarlos sin su factory debe fallar al enlazar.
+Editar [SentinelConfig.h](../firmware/SentinelNode/SentinelConfig.h) para pines y flags de aplicación. El firmware registra Escudo, Sanitizador y Cebo por defecto y arranca en Idle. Cada modo requiere activación explícita.
 
 | Responsable | Fuentes | Factory |
 | --- | --- | --- |

@@ -53,6 +53,11 @@ static void wifi_event(void *, esp_event_base_t base, int32_t id, void *data) {
       e.ipv4 = ip->ip_info.ip.addr;
       e.netmask = ip->ip_info.netmask.addr;
       e.gateway = ip->ip_info.gw.addr;
+      wifi_ap_record_t associated = {};
+      if (esp_wifi_sta_get_ap_info(&associated) == ESP_OK) {
+        memcpy(e.upstream_ssid, associated.ssid, 32);
+        memcpy(e.peer, associated.bssid, sizeof(e.peer));
+      }
       radio_owner->notify(e);
     }
     post({Kind::WifiUp});
@@ -274,8 +279,15 @@ void Network::wifi_down() {
   wifi_backoff = wifi_backoff < 16 ? wifi_backoff * 2 : 30;
 }
 void Network::wifi_lost_ip() {
-  if (owner == Profile::Cebo && ip && !releasing && !refresh_station_ip())
+  if ((owner == Profile::Cebo || owner == Profile::Sanitizador) &&
+      ip && !releasing && !refresh_station_ip()) {
     wifi_down();
+    if (owner == Profile::Sanitizador) {
+      RadioEvent lost = {};
+      lost.kind = RadioEvent::Kind::Disconnected;
+      notify(lost);
+    }
+  }
 }
 void Network::mqtt_failed(uint64_t now) {
   online = false;
@@ -557,6 +569,8 @@ bool Network::configure_ap(const ApConfig &cfg) {
   native.ap.max_connection = 4;
   native.ap.channel = 1;
   native.ap.pmf_cfg.capable = true;
+  // Track cleanup ownership before the first partial DHCP/AP change.
+  ap_active = true;
   auto err = esp_netif_dhcps_stop(ap_handle);
   bool ok = (err == ESP_OK || err == ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED);
   esp_netif_ip_info_t info = {};
@@ -568,10 +582,10 @@ bool Network::configure_ap(const ApConfig &cfg) {
        esp_wifi_set_mode(WIFI_MODE_APSTA) == ESP_OK &&
        esp_wifi_set_config(WIFI_IF_AP, &native) == ESP_OK;
   wipe(&native, sizeof(native));
-  if (!ok)
+  if (!ok || (!sta && esp_wifi_start() != ESP_OK)) {
+    stop_ap();
     return false;
-  if (!sta && esp_wifi_start() != ESP_OK)
-    return false;
+  }
   sta = ap_active = true;
   return true;
 }

@@ -125,6 +125,7 @@ static std::string field(const Module &m, const char *path1,
 static RadioEvent got_ip(const char *addr, const char *mask) {
   RadioEvent e;
   e.kind = RadioEvent::Kind::GotIp;
+  strcpy(e.upstream_ssid, "LAB");
   e.ipv4 = ip(addr);
   e.netmask = ip(mask);
   return e;
@@ -331,6 +332,15 @@ int main(int argc, char **argv) {
         std::strstr(ctx.last_details.c_str(), "subnet_conflict"));
   // Con esa subred upstream conocida, configure_ap lo rechaza de entrada.
   CHECK(is(command(m, "sanitizador.configure_ap", Ap), "subnet_conflict"));
+
+  ctx.radio.nat_ok = false;
+  ctx.radio.push(got_ip("192.168.1.20", "255.255.255.0"));
+  m.tick(ctx.now);
+  CHECK(!command(m, "sanitizador.gateway_start", "{}").error);
+  m.tick(ctx.now);
+  CHECK(field(m, "gateway_status") == "error" && !ctx.radio.ap_up &&
+        !traffic_stub::attached && !dns_server_stub::alive);
+  ctx.radio.nat_ok = true;
 
   // Salir del modo con la pasarela activa suelta los hooks.
   ctx.radio.push(got_ip("192.168.1.20", "255.255.255.0"));
