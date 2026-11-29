@@ -140,7 +140,9 @@ int main(int argc, char **argv) {
   CHECK(is(command(m, "sanitizador.gateway_start", "{}").error,
            "invalid_state")); // sin AP configurado
   CHECK(is(command(m, "sanitizador.rules.list", "{}").error,
-           "not_implemented")); // encargo C
+           "invalid_args")); // encargo C: exige {after,limit}
+  CHECK(is(command(m, "sanitizador.configure_doh", "{}").error,
+           "not_implemented")); // encargo D
 
   // ---- 1.2: persistencia ----
   // Commit antes de confirmar: la red aceptada ya está en NVS.

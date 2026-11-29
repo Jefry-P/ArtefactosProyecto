@@ -1,4 +1,5 @@
 #include "include/gateway.hpp"
+#include "include/dns_engine.hpp"
 #include <cstdio>
 #include <cstring>
 namespace sentinel::sanitizador {
@@ -248,16 +249,20 @@ bool clients_page_json(const ClientTable &table, const char *after,
   return ok;
 }
 
-bool gateway_metrics_json(const ClientTable &t, char *out, size_t capacity) {
+bool gateway_metrics_json(const ClientTable &t, const DnsStats &dns, char *out,
+                          size_t capacity) {
   auto j = cJSON_CreateObject();
   cJSON_AddNumberToObject(j, "clients", double(t.count()));
   cJSON_AddNumberToObject(j, "ipv4_upload_bytes", double(t.total_upload()));
   cJSON_AddNumberToObject(j, "ipv4_download_bytes", double(t.total_download()));
-  cJSON_AddNumberToObject(j, "dns_queries", 0);
-  cJSON_AddNumberToObject(j, "dns_blocked", 0);
-  cJSON_AddNumberToObject(j, "dns_cache_hits", 0);
-  cJSON_AddNumberToObject(j, "dns_failures", 0);
-  cJSON_AddNullToObject(j, "dns_latency_ms");
+  cJSON_AddNumberToObject(j, "dns_queries", double(dns.queries));
+  cJSON_AddNumberToObject(j, "dns_blocked", double(dns.blocked));
+  cJSON_AddNumberToObject(j, "dns_cache_hits", double(dns.cache_hits));
+  cJSON_AddNumberToObject(j, "dns_failures", double(dns.failures));
+  if (dns.latency_known) // media del intervalo; null sin resoluciones
+    cJSON_AddNumberToObject(j, "dns_latency_ms", double(dns.latency_ms));
+  else
+    cJSON_AddNullToObject(j, "dns_latency_ms");
   bool ok = cJSON_PrintPreallocated(j, out, int(capacity), false);
   cJSON_Delete(j);
   return ok;

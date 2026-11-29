@@ -54,5 +54,7 @@ void format_mac(const uint8_t mac[6], char out[18]);
 bool clients_page_json(const ClientTable &, const char *after, unsigned limit,
                        char *out, size_t capacity);
 // Valores V2SanitizadorMetricValues (DNS en 0/null hasta el encargo C).
-bool gateway_metrics_json(const ClientTable &, char *out, size_t capacity);
+struct DnsStats;
+bool gateway_metrics_json(const ClientTable &, const DnsStats &, char *out,
+                         size_t capacity);
 } // namespace sentinel::sanitizador

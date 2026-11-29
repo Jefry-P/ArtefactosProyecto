@@ -2,6 +2,7 @@
 // clientes y contadores. La radio y las netifs son del gestor del núcleo:
 // aquí solo se piden y se observan mediante ModuleResources.
 #include "include/ap_store.hpp"
+#include "include/dns_engine.hpp"
 #include "include/sanitizador.hpp"
 #include "include/traffic.hpp"
 #include <cstring>
@@ -77,8 +78,10 @@ void Sanitizador::gateway_start(ModuleReply &reply) {
   clients.clear();
   if (!traffic_attach(radio.ap_netif(), clients))
     report("resource_error", "ap"); // sin contadores; la pasarela sigue
+  start_dns(); // DNS local en la IP del AP; si falla se informa como error
   if (strcmp(link, "connected") && strcmp(link, "connecting") &&
       !request_sta(upstream)) {
+    stop_dns();
     traffic_detach();
     radio.stop_ap();
     reply.error = "resource_error";
@@ -90,6 +93,7 @@ void Sanitizador::gateway_start(ModuleReply &reply) {
 }
 
 void Sanitizador::close_gateway() {
+  stop_dns();
   traffic_detach();
   clients.clear();
   nat_on = false;
@@ -101,6 +105,7 @@ void Sanitizador::gateway_stop(ModuleReply &reply) {
     return;
   auto &radio = context->resources();
   radio.napt(false);
+  stop_dns();
   traffic_detach();
   bool ap_down = radio.stop_ap(); // apaga AP y DHCP; STA sigue para auditar
   clients.clear();
@@ -138,6 +143,7 @@ void Sanitizador::tick_gateway(uint64_t now) {
       if (conflicts_with_upstream(ap)) {
         // La red de salida ocupa la misma subred: nunca se enruta.
         radio.napt(false);
+        stop_dns();
         traffic_detach();
         radio.stop_ap();
         clients.clear();
@@ -165,7 +171,8 @@ void Sanitizador::tick_gateway(uint64_t now) {
   }
   if (now >= next_metrics) {
     char values[ModuleJsonBytes + 1];
-    if (gateway_metrics_json(clients, values, sizeof(values)) &&
+    DnsStats stats = dns ? dns->take_stats() : DnsStats{};
+    if (gateway_metrics_json(clients, stats, values, sizeof(values)) &&
         context->publish_metrics(MetricsMs, values))
       next_metrics = now + MetricsMs;
   }

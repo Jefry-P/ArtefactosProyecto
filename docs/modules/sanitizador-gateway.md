@@ -35,7 +35,7 @@ La contraseña nunca sale en estado, eventos, métricas ni logs.
 
 ## Estado publicado
 
-`gateway_status` **nunca es `running` en este encargo**: el contrato (`contracts/module-protocol.md`) exige AP/DHCP/NAT/DNS/DoH en marcha para anunciar la pasarela protegida. Con NAT activa y sin DNS local ni DoH (encargos C y D) se publica `degraded`. `ap`, `dhcp` y `nat` sí reportan `running`; `dns` y `doh` `available:false`.
+`gateway_status` **nunca es `running` en este encargo**: el contrato (`contracts/module-protocol.md`) exige AP/DHCP/NAT/DNS/DoH en marcha para anunciar la pasarela protegida. Con NAT activa y sin DoH se publica `degraded`. `ap`, `dhcp` y `nat` reportan `running`; desde el encargo C, `dns` también (ver [DNS local](sanitizador-dns.md)); `doh` sigue `available:false` hasta el encargo D.
 
 | Interno | Publicado |
 | --- | --- |
