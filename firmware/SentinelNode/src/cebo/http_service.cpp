@@ -99,6 +99,8 @@ public:
     config.send_wait_timeout = HttpTimeoutSeconds;
     config.stack_size = 6144;
     config.global_user_ctx = this;
+    // El contexto pertenece al listener estatico, no al servidor HTTP.
+    config.global_user_ctx_free_fn = [](void *) {};
     config.open_fn = &EspHttp::on_open;
     config.close_fn = &EspHttp::on_close;
     config.uri_match_fn = httpd_uri_match_wildcard;
