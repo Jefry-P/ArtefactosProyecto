@@ -22,7 +22,7 @@ void Sanitizador::start_dns() {
   }
   dns->set_rules(*rules);
   if (dns_server_start(*dns, ap.ipv4, ap.netmask)) {
-    dns_state = Dns::Running;
+    dns_state = dns_server_running() ? Dns::Running : Dns::Starting;
     return;
   }
   // La pasarela sigue (NAT) pero sin DNS filtrado: se informa, no se oculta.

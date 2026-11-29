@@ -12,8 +12,6 @@
 #if defined(ESP_PLATFORM)
 #include "esp_heap_caps.h"
 #endif
-#include <sys/time.h>
-#include <ctime>
 #endif
 #include <cstring>
 #include <initializer_list>
@@ -124,8 +122,9 @@ void Sanitizador::restore() {
 bool Sanitizador::start() {
   if (!context)
     return false;
-  if (worker_busy)
-    return false; // la auditoría anterior aún no ha liberado su tarea
+  if (!stopped())
+    return false;
+  radio_drops = context->resources().dropped();
   active = true;
   link = "disconnected";
   diagnostic = nullptr;
@@ -202,6 +201,8 @@ void Sanitizador::configure_upstream(const ModuleCommand &cmd,
   }
   // 2) Pedir STA con la red nueva. Si el gestor la rechaza, se deshace el
   //    guardado para que NVS siga reflejando la configuración anterior.
+  invalidate_audit();
+  sta_ip = sta_mask = 0;
   if (!request_sta(next)) {
     bool rolled_back = has_upstream ? save_upstream(upstream) : erase_upstream();
     if (!rolled_back)
@@ -257,6 +258,7 @@ void Sanitizador::start_audit(const ModuleCommand &cmd, ModuleReply &reply) {
 bool Sanitizador::launch_worker() {
   probes = {};
   probes.targets = targets;
+  audit_clock = context->utc_revision();
   worker_done = false;
   worker_busy = true;
   if (!spawn_audit_task(worker, this)) {
@@ -273,7 +275,7 @@ bool Sanitizador::launch_worker() {
 
 void Sanitizador::worker(void *arg) {
   auto self = static_cast<Sanitizador *>(arg);
-  run_audit_probes(self->probes, self->cancel);
+  run_audit_probes(self->probes, self->cancel, *self->context);
   self->worker_done = true;
   self->worker_busy = false; // último acceso de la tarea al módulo
 }
@@ -369,18 +371,44 @@ void Sanitizador::handle(const ModuleCommand &cmd, ModuleReply &reply) {
     reply.error = "not_implemented";
 }
 
+void Sanitizador::invalidate_audit() {
+  if (audit == Audit::Running) {
+    cancel = true;
+    audit = Audit::Error;
+  } else if (audit == Audit::Complete) {
+    audit = Audit::Idle;
+    job_id[0] = 0;
+  }
+}
+
 void Sanitizador::radio_event(const RadioEvent &event) {
   switch (event.kind) {
   case RadioEvent::Kind::Connected:
+    invalidate_audit();
+    sta_ip = sta_mask = 0;
     // Asociado, pero sin IPv4 todavía no hay salida útil.
     link = "connecting";
     break;
   case RadioEvent::Kind::GotIp:
+    if (!has_upstream || strcmp(upstream.ssid, event.upstream_ssid) ||
+        !event.ipv4 || !event.netmask) {
+      invalidate_audit();
+      link = "connecting";
+      sta_ip = sta_mask = 0;
+      break;
+    }
+    if (sta_ip != event.ipv4 || sta_mask != event.netmask ||
+        sta_gateway != event.gateway || memcmp(sta_bssid, event.peer, sizeof(sta_bssid)))
+      invalidate_audit();
+    sta_gateway = event.gateway;
+    memcpy(sta_bssid, event.peer, sizeof(sta_bssid));
     link = "connected";
     sta_ip = event.ipv4; // subred upstream para detectar solapamiento
     sta_mask = event.netmask;
     break;
   case RadioEvent::Kind::Disconnected:
+    invalidate_audit();
+    sta_ip = sta_mask = 0;
     // El gestor reintenta con backoff mientras la red siga configurada.
     if (strcmp(link, "disconnected"))
       link = "connecting";
@@ -427,6 +455,28 @@ void Sanitizador::tick(uint64_t) {
   for (size_t i = 0; i < RadioQueueSize && context->resources().poll(event);
        ++i)
     radio_event(event);
+  auto drops = context->resources().dropped();
+  if (drops != radio_drops) {
+    radio_drops = drops;
+    invalidate_audit();
+    link = "connecting";
+    sta_ip = sta_mask = 0;
+  }
+  if ((audit == Audit::Complete || audit == Audit::Running) &&
+      audit_clock != context->utc_revision())
+    invalidate_audit();
+  if (dns_state == Dns::Starting || dns_state == Dns::Running) {
+    if (dns_server_running())
+      dns_state = Dns::Running;
+    else if (dns_server_stopped()) {
+      dns_state = Dns::Error;
+      report("resource_error", "dns");
+    }
+  }
+  if (!gateway_active()) {
+    dns_server_stopped();
+    doh_transport_stopped();
+  }
   tick_audit(context->now_ms());
   tick_gateway(context->now_ms());
   tick_doh(context->now_ms());
@@ -456,8 +506,13 @@ void Sanitizador::snapshot(ModuleSnapshot &out) const {
   // Contrato: "running" exige upstream conectado y AP/DHCP/NAT/DNS/DoH en
   // marcha. Si falta cualquiera (p. ej. DoH caído), la pasarela con NAT se
   // anuncia "degraded": enruta, pero no está protegida.
-  bool dns_protection = !strcmp(link, "connected") && dns_running() &&
-                        !strcmp(doh_status(), "running");
+  bool audit_ok = audit == Audit::Complete && audit_clock &&
+                  audit_clock == context->utc_revision() &&
+                  last.dns.status == CheckStatus::Ok &&
+                  last.https.status == CheckStatus::Ok &&
+                  last.portal.status == CheckStatus::Ok;
+  bool dns_protection = audit_ok && !strcmp(link, "connected") &&
+                        dns_running() && !strcmp(doh_status(), "running");
   const char *gw = gateway == Gateway::Starting ? "starting"
                    : gateway == Gateway::Running
                        ? (dns_protection ? "running" : "degraded")
@@ -487,6 +542,7 @@ void Sanitizador::snapshot(ModuleSnapshot &out) const {
       d, "status",
       !dns                                                  ? "unavailable"
       : dns_running()                                       ? "running"
+      : dns_state == Dns::Starting                            ? "starting"
       : dns_state == Dns::Error ||
               (dns_state == Dns::Running && !dns_server_running())
           ? "error"
@@ -522,12 +578,9 @@ void Sanitizador::selftest_tick() {
   if (!active || selftest_step >= Last || audit == Audit::WaitingLink ||
       audit == Audit::Running)
     return;
-  // Hora de laboratorio solo si nadie ha fijado una válida con set_time.
-  if (std::time(nullptr) < 1735689600) {
-    timeval tv = {};
-    tv.tv_sec = time_t(SELFTEST_EPOCH);
-    settimeofday(&tv, nullptr);
-  }
+  // El laboratorio confirma UTC mediante set_time por BLE en este arranque.
+  if (!context->utc_confirmed())
+    return;
   static uint64_t next_clients = 0;
   ModuleReply reply;
   cJSON *args = cJSON_CreateObject();

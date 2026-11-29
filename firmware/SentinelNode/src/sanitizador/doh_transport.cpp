@@ -4,6 +4,8 @@
 #if defined(ESP_PLATFORM)
 #include "include/doh_transport.hpp"
 #include "include/dns_server.hpp"
+#include "include/certificate_time.hpp"
+#include "../sentinel_api/include/module_api.hpp"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_timer.h"
@@ -20,7 +22,6 @@
 #include <strings.h>
 namespace sentinel::sanitizador {
 namespace {
-constexpr time_t ValidClockFloor = 1735689600; // 2025-01-01T00:00:00Z
 constexpr uint32_t StackBytes = 10240;         // handshake TLS
 
 struct Worker {
@@ -28,6 +29,8 @@ struct Worker {
   bool caps = false; // pila creada con xTaskCreate...WithCaps
   std::atomic<bool> done{true};
   esp_http_client_handle_t client = nullptr;
+  mbedtls_x509_crt trust{};
+  CertificateWindow window;
   uint32_t gen = 0;
   bool reused = false; // la conexión ya sirvió una respuesta
   DohConfig cfg;       // vigente mientras exista `client` (cert_pem apunta aquí)
@@ -39,6 +42,27 @@ struct Worker {
   char ctype[64] = {};
 };
 DohCore *core = nullptr;
+const ModuleContext *clock_source = nullptr;
+// esp_http_client invokes crt_bundle_attach synchronously on the TLS worker.
+thread_local Worker *tls_worker = nullptr;
+
+int check_dates(void *arg, mbedtls_x509_crt *cert, int, uint32_t *flags) {
+  auto &w = *static_cast<Worker *>(arg);
+  w.window.include(cert->valid_from, cert->valid_to);
+  if (!w.window.valid(utc_stamp(clock_source->utc_confirmed(), time(nullptr))))
+    *flags |= MBEDTLS_X509_BADCERT_OTHER;
+  return 0; // preserve all chain and hostname errors from mbedTLS
+}
+
+esp_err_t attach_trust(void *config) {
+  auto *ssl = static_cast<mbedtls_ssl_config *>(config);
+  auto &w = *tls_worker;
+  w.window = {};
+  mbedtls_ssl_conf_ca_chain(ssl, &w.trust, nullptr);
+  mbedtls_ssl_conf_authmode(ssl, MBEDTLS_SSL_VERIFY_REQUIRED);
+  mbedtls_ssl_conf_verify(ssl, check_dates, &w);
+  return ESP_OK;
+}
 Worker *workers[DohWorkers] = {};
 SemaphoreHandle_t wake = nullptr;
 std::atomic<bool> stopping{false};
@@ -66,6 +90,7 @@ void drop_client(Worker &w) {
     esp_http_client_close(w.client);
     esp_http_client_cleanup(w.client);
   }
+  mbedtls_x509_crt_free(&w.trust);
   w.client = nullptr;
   w.reused = false;
 }
@@ -73,7 +98,13 @@ void drop_client(Worker &w) {
 bool make_client(Worker &w) {
   esp_http_client_config_t c = {};
   c.url = w.cfg.endpoint;
-  c.cert_pem = w.cfg.ca; // solo esta CA; cadena + nombre + vigencia
+  mbedtls_x509_crt_init(&w.trust);
+  if (mbedtls_x509_crt_parse(&w.trust, reinterpret_cast<const uint8_t *>(w.cfg.ca),
+                             strlen(w.cfg.ca) + 1) != 0) {
+    mbedtls_x509_crt_free(&w.trust);
+    return false;
+  }
+  c.crt_bundle_attach = attach_trust; // only the operator's CA
   c.method = HTTP_METHOD_POST;
   c.timeout_ms = int(DohTimeoutMs);
   c.disable_auto_redirect = true;
@@ -83,8 +114,10 @@ bool make_client(Worker &w) {
   c.user_data = &w;
   c.keep_alive_enable = true;
   w.client = esp_http_client_init(&c);
-  if (!w.client)
+  if (!w.client) {
+    mbedtls_x509_crt_free(&w.trust);
     return false;
+  }
   esp_http_client_set_header(w.client, "Content-Type",
                              "application/dns-message");
   esp_http_client_set_header(w.client, "Accept", "application/dns-message");
@@ -97,12 +130,17 @@ bool x509_error(int code) { // -0x2000..-0x2FFF: errores X.509 de mbedTLS
 
 UpstreamStatus post(Worker &w) {
   // Sin hora válida la vigencia del certificado no es verificable.
-  if (time(nullptr) < ValidClockFloor)
+  auto utc = utc_stamp(clock_source->utc_confirmed(), time(nullptr));
+  if (!utc || (w.reused && !w.window.valid(utc))) {
+    drop_client(w);
     return UpstreamStatus::TlsError;
+  }
   DnsQuery question;
   if (dns_parse_query(w.job.query, w.job.len, question) != DnsParse::Ok)
     return UpstreamStatus::InvalidResponse;
   for (int attempt = 0; attempt < 2; ++attempt) {
+    if (stopping)
+      return UpstreamStatus::Unavailable;
     if (!w.client && !make_client(w))
       return UpstreamStatus::Unavailable;
     w.body_len = 0;
@@ -120,7 +158,7 @@ UpstreamStatus post(Worker &w) {
       if (esp_http_client_get_status_code(w.client) != 200 || w.overflow ||
           !doh_content_type_ok(w.ctype) ||
           !dns_check_response(w.body, w.body_len, 0, question.question, rcode,
-                              ttl)) {
+                              ttl) || (w.job.probe && rcode != 0)) {
         drop_client(w);
         return UpstreamStatus::InvalidResponse;
       }
@@ -152,6 +190,7 @@ UpstreamStatus post(Worker &w) {
 
 void worker_main(void *arg) {
   Worker &w = *static_cast<Worker *>(arg);
+  tls_worker = &w;
   while (!stopping) {
     uint32_t gen = 0;
     if (!core->take(w.job, w.next, gen)) {
@@ -164,7 +203,8 @@ void worker_main(void *arg) {
       w.gen = gen;
     }
     auto status = post(w);
-    core->finish(w.job, status, doh_now_ms());
+    if (!core->finish(w.job, status, doh_now_ms()))
+      status = UpstreamStatus::Unavailable;
     if (!w.job.probe)
       dns_server_complete(w.job.ticket, status, w.body,
                           status == UpstreamStatus::Ok ? w.body_len : 0);
@@ -192,7 +232,7 @@ void doh_transport_wake() {
     xSemaphoreGive(wake);
 }
 
-bool doh_transport_start(DohCore &c) {
+bool doh_transport_start(DohCore &c, const ModuleContext &clock) {
   if (!doh_transport_stopped())
     return false; // parada anterior aún en curso
   if (!wake)
@@ -200,6 +240,7 @@ bool doh_transport_start(DohCore &c) {
   if (!wake)
     return false;
   core = &c;
+  clock_source = &clock;
   stopping = false;
   unsigned started = 0;
   for (auto &slot : workers) {
@@ -242,7 +283,7 @@ bool doh_transport_stopped() {
   for (auto *w : workers) {
     if (!w || !w->task)
       continue;
-    if (!w->done) {
+    if (!w->done || eTaskGetState(w->task) != eSuspended) {
       all = false;
       continue;
     }

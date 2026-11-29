@@ -52,7 +52,7 @@ BLE conserva ventana física, passkey en OLED, MITM, Secure Connections obligato
 
 ## Módulos y comprobación
 
-`src/sentinel_api/include/module_api.hpp` conserva la API compartida. Los módulos incluyen rutas relativas a esa API y reciben recursos mediante `ModuleContext`; se mantienen `init/start/request_stop/stopped/handle/tick/snapshot` y las factories `sentinel_escudo_module`, `sentinel_sanitizador_module`, `sentinel_cebo_module`. Escudo está habilitado; Sanitizador y Cebo siguen deshabilitados hasta existir sus implementaciones reales. Habilitar un flag sin factory provoca error de enlace.
+`src/sentinel_api/include/module_api.hpp` conserva la API compartida. Los módulos incluyen rutas relativas a esa API y reciben recursos mediante `ModuleContext`; se mantienen `init/start/request_stop/stopped/handle/tick/snapshot` y las factories `sentinel_escudo_module`, `sentinel_sanitizador_module`, `sentinel_cebo_module`. Escudo, Sanitizador y Cebo están habilitados. El nodo arranca en Idle. Habilitar un flag sin factory provoca error de enlace.
 
 Pruebas portables desde la raíz, con Node24, cc/c++, runtime OpenSSL para digest y tar:
 

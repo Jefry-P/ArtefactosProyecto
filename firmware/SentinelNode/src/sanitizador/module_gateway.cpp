@@ -2,6 +2,8 @@
 // clientes y contadores. La radio y las netifs son del gestor del núcleo:
 // aquí solo se piden y se observan mediante ModuleResources.
 #include "include/ap_store.hpp"
+#include "include/dns_server.hpp"
+#include "include/doh_transport.hpp"
 #include "include/dns_engine.hpp"
 #include "include/sanitizador.hpp"
 #include "include/traffic.hpp"
@@ -54,6 +56,10 @@ void Sanitizador::configure_ap(const ModuleCommand &cmd, ModuleReply &reply) {
 void Sanitizador::gateway_start(ModuleReply &reply) {
   if (gateway_active())
     return; // ya en marcha: aplicada sin cambios
+  if (!dns_server_stopped() || !doh_transport_stopped()) {
+    reply.error = "busy";
+    return;
+  }
   if (!has_ap) {
     reply.error = "invalid_state"; // primero sanitizador.configure_ap
     return;
@@ -71,7 +77,12 @@ void Sanitizador::gateway_start(ModuleReply &reply) {
     return;
   }
   auto &radio = context->resources();
+  if (gateway == Gateway::Error && !radio.stop_ap()) {
+    reply.error = "resource_error";
+    return;
+  }
   if (!radio.configure_ap(ap)) { // AP WPA2 + DHCP en la subred elegida
+    gateway = Gateway::Error;
     reply.error = "resource_error";
     return;
   }
@@ -85,7 +96,7 @@ void Sanitizador::gateway_start(ModuleReply &reply) {
     stop_doh();
     stop_dns();
     traffic_detach();
-    radio.stop_ap();
+    gateway = radio.stop_ap() ? Gateway::Stopped : Gateway::Error;
     reply.error = "resource_error";
     return;
   }
@@ -142,24 +153,21 @@ void Sanitizador::tick_gateway(uint64_t now) {
     return;
   auto &radio = context->resources();
   bool up = !strcmp(link, "connected");
+  if (up && conflicts_with_upstream(ap)) {
+    radio.napt(false);
+    close_gateway();
+    radio.stop_ap();
+    gateway = Gateway::Error;
+    report("subnet_conflict", "ap");
+    return;
+  }
   if (gateway == Gateway::Starting || gateway == Gateway::Degraded) {
     if (up && sta_ip) {
-      if (conflicts_with_upstream(ap)) {
-        // La red de salida ocupa la misma subred: nunca se enruta.
-        radio.napt(false);
-        stop_doh();
-        stop_dns();
-        traffic_detach();
-        radio.stop_ap();
-        clients.clear();
-        nat_on = false;
-        gateway = Gateway::Error;
-        report("subnet_conflict", "ap");
-        return;
-      }
       if (!nat_on) {
         nat_on = radio.napt(true); // solo IPv4 saliente; sin port forwarding
         if (!nat_on) {
+          close_gateway();
+          radio.stop_ap();
           gateway = Gateway::Error;
           report("resource_error", "nat");
           return;

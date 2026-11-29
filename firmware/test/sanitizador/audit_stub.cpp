@@ -18,7 +18,7 @@ void finish_deferred() {
 }
 } // namespace audit_stub
 namespace sentinel::sanitizador {
-void run_audit_probes(AuditProbes &p, const std::atomic<bool> &cancel) {
+void run_audit_probes(AuditProbes &p, const std::atomic<bool> &cancel, const ModuleContext &) {
   ++audit_stub::runs;
   p.dns = {};
   p.https = {};

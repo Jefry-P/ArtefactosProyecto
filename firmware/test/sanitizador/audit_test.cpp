@@ -3,6 +3,7 @@
 // conexión, cancelación). No acredita red, TLS ni hardware reales.
 #include "../../SentinelNode/src/sanitizador/include/sanitizador.hpp"
 #include "audit_stub.hpp"
+#include "../../SentinelNode/src/sanitizador/include/certificate_time.hpp"
 #include "stubs/nvs.h"
 #include <cstdio>
 #include <cstring>
@@ -48,6 +49,9 @@ struct FakeResources final : ModuleResources {
   size_t head = 0, tail = 0;
   void push(RadioEvent::Kind k) {
     queue[tail].kind = k;
+    strcpy(queue[tail].upstream_ssid, "LAB-EXAMPLE");
+    queue[tail].ipv4 = 1;
+    queue[tail].netmask = 0xffffff;
     tail = (tail + 1) % 8;
   }
   bool set_channel(uint8_t) override { return false; }
@@ -118,6 +122,21 @@ static const char *Targets =
     "health\",\"portal_url\":\"http://portal.example/check\"}";
 
 int main(int argc, char **argv) {
+  // A plausible RTC after reset is insufficient. Bound both ends of every
+  // presented certificate, including intermediate certificates.
+  struct Date { int year, mon, day, hour, min, sec; };
+  CertificateWindow window;
+  const auto now = utc_stamp(true, 1767225600); // 2026-01-01 00:00:00 UTC
+  CHECK(!window.valid(now));
+  window.include(Date{2025,1,1,0,0,0}, Date{2027,1,1,0,0,0});
+  CHECK(window.valid(now) && !window.valid(utc_stamp(false, 1767225600)));
+  CHECK(!window.valid(utc_stamp(true, 0)));
+  auto expired = window, future = window;
+  expired.include(Date{2024,1,1,0,0,0}, Date{2025,12,31,23,59,59});
+  future.include(Date{2026,1,1,0,0,1}, Date{2028,1,1,0,0,0});
+  CHECK(!expired.valid(now) && !future.valid(now));
+  window.include(Date{2026,1,1,0,0,0}, Date{2026,1,1,0,0,0});
+  CHECK(window.valid(now));
   const char *out = argc > 1 ? argv[1] : nullptr;
 
   // ------------------------------------------------ clasificación DNS

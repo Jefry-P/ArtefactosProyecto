@@ -26,12 +26,23 @@ Sanitizador SHALL devolver error DNS y declarar degradación si falla DoH sin re
 
 ### Requirement: Protección integrada verificable
 
-Sanitizador SHALL declarar protección activa solo con upstream, AP/NAT, DNS filtrado y DoH operativos y permitir control BLE.
+Sanitizador SHALL declarar protección activa solo con auditoría DNS/HTTPS/portal favorable y vigente sobre el upstream asociado, con AP/NAT, DNS filtrado y DoH operativos y permitir control BLE.
 
 #### Scenario: Protección integrada verificable verificable
 
 - **WHEN** un cliente navega y bloquea un dominio mientras BLE consulta estado
 - **THEN** los componentes funcionan juntos y el bloqueo/estado se reflejan realmente
+
+#### Scenario: Cambio de upstream o auditoría en curso
+
+- **WHEN** se cambia la configuración upstream, se pierde la asociación o cambia su BSSID, IP, máscara o puerta de enlace
+- **THEN** la pasarela requiere una nueva auditoría favorable sobre el enlace actual para publicar `running`
+- **AND** durante una nueva auditoría, o si alguna prueba queda inconclusa o desfavorable, la pasarela que enruta publica `degraded`
+
+#### Scenario: Reinicio solicitado durante el cierre
+
+- **WHEN** llega `gateway_start` con tareas DNS o TLS de la sesión anterior todavía cerrando
+- **THEN** responde `busy` y el reinicio puede reintentarse después del cierre de las dos tareas
 
 ### Requirement: Configuración endpoint y confianza DoH persistente
 

@@ -37,6 +37,11 @@ class Sanitizador final : public Module {
   enum class Audit { Idle, WaitingLink, Running, Complete, Error };
   Audit audit = Audit::Idle;
   char job_id[65] = {};
+  void invalidate_audit();
+  uint32_t sta_gateway = 0;
+  uint8_t sta_bssid[6] = {};
+  uint32_t audit_clock = 0;
+  uint64_t radio_drops = 0;
   uint64_t link_deadline = 0;
   AuditTargets targets;
   AuditProbes probes;            // escrito solo por la tarea worker
@@ -65,7 +70,7 @@ class Sanitizador final : public Module {
   // ---- DNS local (encargo C) ----
   DnsEngine *dns = nullptr; // PSRAM; lo usa la tarea del servidor DNS
   RuleSet *rules = nullptr; // reglas aceptadas y persistidas (PSRAM)
-  enum class Dns { Stopped, Running, Error };
+  enum class Dns { Stopped, Starting, Running, Error };
   Dns dns_state = Dns::Stopped;
   void start_dns();
   void stop_dns();

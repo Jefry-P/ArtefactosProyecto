@@ -26,6 +26,9 @@ struct FakeResources final : ModuleResources {
   size_t head = 0, tail = 0;
   void push(RadioEvent::Kind k) {
     queue[tail].kind = k;
+    strcpy(queue[tail].upstream_ssid, "LAB-EXAMPLE");
+    queue[tail].ipv4 = 1;
+    queue[tail].netmask = 0xffffff;
     tail = (tail + 1) % 8;
   }
   bool set_channel(uint8_t) override { return false; }

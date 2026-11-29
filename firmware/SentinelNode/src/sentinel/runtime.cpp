@@ -48,12 +48,14 @@ static CommandGate *gate = nullptr;
 static std::atomic<uint64_t> dropped_messages{0};
 static ModuleSupervisor modules(runtime, network);
 static ModuleOutputQueue module_outputs;
+static std::atomic<uint32_t> utc_revision{0};
 class CoreContext : public ModuleContext {
   Profile mode;
   ModuleLease lease;
 
 public:
   explicit CoreContext(Profile p) : mode(p), lease(modules, p, network) {}
+  uint32_t utc_revision() const override { return sentinel::utc_revision.load(); }
   uint64_t now_ms() const override { return monotonic_ms(); }
   ModuleResources &resources() override { return lease; }
   bool emit_event(const char *name, const char *severity, const char *details,
@@ -103,7 +105,6 @@ static struct TransitionCommand {
   uint8_t digest[32] = {};
 } transition_command;
 static bool has_oled = false, has_button = false;
-static std::atomic<bool> has_time{false};
 static std::atomic<uint64_t> message_seq{0};
 static OledView oled_view;
 static uint64_t passkey_until = 0;
@@ -173,7 +174,7 @@ static PendingCommands pending;
 static portMUX_TYPE pool_lock = portMUX_INITIALIZER_UNLOCKED;
 static Envelope context(char timestamp[33]) {
   Envelope e{device_id, boot_id, ++message_seq, monotonic_ms()};
-  if (has_time) {
+  if (utc_revision.load()) {
     timeval tv = {};
     gettimeofday(&tv, nullptr);
     tm utc = {};
@@ -531,7 +532,7 @@ static void handle(Request &r) {
     if (settimeofday(&tv, nullptr))
       error = "resource_error";
     else {
-      has_time = true;
+      ++utc_revision;
       ++runtime.revision;
       strcpy(runtime.last_command, c.id);
     }
@@ -981,7 +982,7 @@ static void supervisor(void *) {
     }
     complete_transitions(now);
     deliver_module_output();
-    network.tick(now, has_time);
+    network.tick(now, utc_revision.load() != 0);
     update_snapshot();
     const auto session = ble_session();
     const auto discovery = network.mqtt_discovery_state();

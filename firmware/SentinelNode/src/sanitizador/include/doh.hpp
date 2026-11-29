@@ -35,7 +35,7 @@ public:
   static constexpr uint32_t ProbeTicket = 0; // el motor nunca usa ticket 0
   enum class Health { Starting, Running, Error };
   struct Job {
-    uint32_t ticket = 0;
+    uint32_t ticket = 0, generation = 0;
     bool probe = false;
     uint8_t query[DnsMaxQuery] = {};
     size_t len = 0;
@@ -60,7 +60,7 @@ public:
 
   // Trabajadores TLS: siguiente trabajo y copia de la configuración vigente.
   bool take(Job &, DohConfig &cfg, uint32_t &generation);
-  void finish(const Job &, UpstreamStatus, uint64_t now_ms);
+  bool finish(const Job &, UpstreamStatus, uint64_t now_ms);
 
   // Supervisor: programa sondeos y publica transiciones de salud. Usa el
   // mismo reloj que ready()/finish() (doh_now_ms) para no mezclar relojes.

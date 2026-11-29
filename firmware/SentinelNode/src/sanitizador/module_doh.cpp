@@ -30,7 +30,7 @@ void Sanitizador::start_doh() {
   if (!doh)
     return;
   doh->start();
-  doh_started = doh_transport_start(*doh);
+  doh_started = doh_transport_start(*doh, *context);
   if (!doh_started) {
     doh->stop();
     report("resource_error", "doh");
