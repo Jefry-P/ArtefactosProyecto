@@ -1,0 +1,74 @@
+/* Visual layout only. Colors, radii and tap sizes follow app/src/style.css. */
+.alerts-card .section-top,
+.system-alerts .section-top {
+  margin-bottom: 14px;
+  align-items: flex-start;
+}
+
+.alerts-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 9px;
+}
+
+.alert-list {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.alert-item {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid #e3e9f1;
+  border-left: 3px solid #c5d1e2;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.alert-item.unread {
+  border-left-color: var(--action);
+  background: #f6f9fe;
+}
+
+.alert-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.alert-item strong {
+  min-width: 0;
+  color: #192b43;
+  overflow-wrap: anywhere;
+}
+
+.alert-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.alert-item-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.card > p.muted.alerts-note {
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid #edf0f5;
+}
+
+.system-alerts .notice {
+  margin-top: 12px;
+}
+
+@media (max-width: 500px) {
+  .alert-item-actions button {
+    width: 100%;
+  }
+}
