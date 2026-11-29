@@ -73,6 +73,9 @@ public:
   bool napt(bool b) override {
     return allowed() && mode == Profile::Sanitizador && radio.napt(b);
   }
+  bool stop_ap() override {
+    return allowed() && mode == Profile::Sanitizador && radio.stop_ap();
+  }
   esp_netif_obj *sta_netif() const override {
     return allowed() ? radio.sta_netif() : nullptr;
   }

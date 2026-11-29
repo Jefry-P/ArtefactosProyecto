@@ -64,6 +64,7 @@ public:
   bool configure_upstream(const UpstreamConfig &) override;
   bool configure_ap(const ApConfig &) override;
   bool napt(bool) override;
+  bool stop_ap() override;
   esp_netif_t *sta_netif() const override {
     return owner == Profile::Sanitizador ? sta_handle : nullptr;
   }

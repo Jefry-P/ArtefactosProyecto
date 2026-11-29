@@ -1,4 +1,6 @@
 #include "include/sanitizador.hpp"
+#include "include/ap_store.hpp"
+#include "include/traffic.hpp"
 #include "include/upstream_store.hpp"
 #include <cstdio>
 #if SENTINEL_SANITIZADOR_SELFTEST
@@ -7,6 +9,7 @@
 #endif
 #include <cstring>
 #include <initializer_list>
+#include <utility>
 namespace sentinel::sanitizador {
 // Borra copias de la contraseña: nunca deben quedar en buffers temporales.
 static void wipe(UpstreamConfig &c) {
@@ -47,10 +50,25 @@ void Sanitizador::restore() {
   case UpstreamLoad::Error:
     // Una red válida ya aceptada en este arranque no se descarta por un fallo
     // transitorio de lectura. El error se informa sin borrar ni formatear.
-    diagnostic = "resource_error";
+    report("resource_error", "system");
     break;
   }
   wipe(loaded);
+  ApConfig saved_ap;
+  switch (load_ap(saved_ap)) {
+  case ApLoad::Loaded:
+    ap = saved_ap;
+    has_ap = true;
+    break;
+  case ApLoad::Missing:
+    break;
+  case ApLoad::Error:
+    report("resource_error", "ap"); // sin borrar ni formatear
+    break;
+  }
+  volatile auto *b = reinterpret_cast<volatile char *>(&saved_ap);
+  for (size_t i = 0; i < sizeof(saved_ap); ++i)
+    b[i] = 0;
 }
 
 bool Sanitizador::start() {
@@ -65,13 +83,17 @@ bool Sanitizador::start() {
   job_id[0] = 0;
   cancel = false;
   event_pending = false;
+  gateway = Gateway::Stopped;
+  nat_on = false;
+  sta_ip = sta_mask = 0;
+  clients.clear();
 #if SENTINEL_SANITIZADOR_SELFTEST
   selftest_step = 0;
   std::printf("[SANITIZADOR SELFTEST] modo activo; iniciando autoprueba\n");
 #endif
   // Se recupera la configuración, pero no se inicia STA, AP, NAT, DNS ni DoH:
-  // la conexión la pide una orden explícita (configure_upstream o, en 1.3,
-  // sanitizador.audit).
+  // la conexión la pide una orden explícita (configure_upstream,
+  // sanitizador.audit o sanitizador.gateway_start).
   restore();
   return true;
 }
@@ -95,6 +117,9 @@ void Sanitizador::request_stop() {
   cancel = true;
   audit = Audit::Idle;
   event_pending = false;
+  // El supervisor libera AP/DHCP/NAT/STA al salir; aquí se sueltan los
+  // hooks de la netif y la tabla transitoria de clientes.
+  close_gateway();
   active = false;
   link = "disconnected";
   diagnostic = nullptr;
@@ -102,7 +127,8 @@ void Sanitizador::request_stop() {
 
 void Sanitizador::configure_upstream(const ModuleCommand &cmd,
                                      ModuleReply &reply) {
-  if (audit == Audit::WaitingLink || audit == Audit::Running) {
+  if (audit == Audit::WaitingLink || audit == Audit::Running ||
+      gateway_active()) {
     reply.error = "busy"; // no se cambia la red bajo una auditoría
     return;
   }
@@ -127,7 +153,7 @@ void Sanitizador::configure_upstream(const ModuleCommand &cmd,
   if (!request_sta(next)) {
     bool rolled_back = has_upstream ? save_upstream(upstream) : erase_upstream();
     if (!rolled_back)
-      diagnostic = "resource_error";
+      report("resource_error", "system");
     wipe(next);
     link = "error";
     reply.error = "resource_error";
@@ -234,7 +260,7 @@ void Sanitizador::tick_audit(uint64_t now) {
     // Una prueba que no pudo ejecutarse por memoria se informa también como
     // diagnóstico del sistema, sin culpar al destino.
     if (audit_resource_error(probes.https, probes.portal))
-      diagnostic = "resource_error";
+      report("resource_error", "audit");
     finish_audit(r);
   }
 }
@@ -271,9 +297,16 @@ void Sanitizador::handle(const ModuleCommand &cmd, ModuleReply &reply) {
     start_audit(cmd, reply);
   else if (!strcmp(cmd.operation, "sanitizador.audit_result"))
     audit_result(cmd, reply);
+  else if (!strcmp(cmd.operation, "sanitizador.configure_ap"))
+    configure_ap(cmd, reply);
+  else if (!strcmp(cmd.operation, "sanitizador.gateway_start"))
+    gateway_start(reply);
+  else if (!strcmp(cmd.operation, "sanitizador.gateway_stop"))
+    gateway_stop(reply);
+  else if (!strcmp(cmd.operation, "sanitizador.clients"))
+    list_clients(cmd, reply);
   else
-    // configure_ap, gateway_*, clients, configure_doh y rules.* llegan en
-    // sus encargos.
+    // configure_doh y rules.* llegan en los encargos C y D.
     reply.error = "not_implemented";
 }
 
@@ -285,15 +318,23 @@ void Sanitizador::radio_event(const RadioEvent &event) {
     break;
   case RadioEvent::Kind::GotIp:
     link = "connected";
+    sta_ip = event.ipv4; // subred upstream para detectar solapamiento
+    sta_mask = event.netmask;
     break;
   case RadioEvent::Kind::Disconnected:
     // El gestor reintenta con backoff mientras la red siga configurada.
     if (strcmp(link, "disconnected"))
       link = "connecting";
     break;
-  default:
-    // Frames, scans y clientes AP no pertenecen a este incremento.
+  case RadioEvent::Kind::ApClientConnected:
+    if (gateway_active() && !clients.add(event.peer, context->now_ms()))
+      report("capacity_exceeded", "ap");
     break;
+  case RadioEvent::Kind::ApClientDisconnected:
+    clients.remove(event.peer);
+    break;
+  default:
+    break; // frames y scans pertenecen al Escudo
   }
 }
 
@@ -313,7 +354,8 @@ void Sanitizador::flush_events() {
     return;
   char details[96];
   snprintf(details, sizeof(details),
-           "{\"status_code\":\"%s\",\"resource\":\"system\"}", diagnostic);
+           "{\"status_code\":\"%s\",\"resource\":\"%s\"}", diagnostic,
+           diagnostic_resource);
   // Si la cola común está llena se reintenta en el siguiente tick.
   if (context->emit_event("system.status", "warning", details))
     diagnostic = nullptr;
@@ -327,6 +369,7 @@ void Sanitizador::tick(uint64_t) {
        ++i)
     radio_event(event);
   tick_audit(context->now_ms());
+  tick_gateway(context->now_ms());
   flush_events();
 #if SENTINEL_SANITIZADOR_SELFTEST
   selftest_tick();
@@ -349,20 +392,45 @@ void Sanitizador::snapshot(ModuleSnapshot &out) const {
     cJSON_AddStringToObject(j, "audit_job_id", job_id);
   else
     cJSON_AddNullToObject(j, "audit_job_id");
-  cJSON_AddStringToObject(j, "gateway_status", "stopped");
-  for (const char *name : {"ap", "dhcp", "nat", "dns", "doh"}) {
+  // Contrato: "running" exige upstream conectado y AP/DHCP/NAT/DNS/DoH en
+  // marcha. Sin DNS local ni DoH (encargos C y D) la pasarela con NAT se
+  // anuncia "degraded": enruta, pero no está protegida.
+  constexpr bool dns_protection = false;
+  const char *gw = gateway == Gateway::Starting ? "starting"
+                   : gateway == Gateway::Running
+                       ? (dns_protection ? "running" : "degraded")
+                   : gateway == Gateway::Degraded ? "degraded"
+                   : gateway == Gateway::Error    ? "error"
+                                                  : "stopped";
+  cJSON_AddStringToObject(j, "gateway_status", gw);
+  // AP y DHCP existen desde gateway_start; NAT solo cuando hay salida.
+  const char *ap_status = gateway_active()           ? "running"
+                          : gateway == Gateway::Error ? "error"
+                                                      : "stopped";
+  const char *nat_status = nat_on                       ? "running"
+                           : gateway == Gateway::Starting ? "starting"
+                           : gateway == Gateway::Error    ? "error"
+                                                          : "stopped";
+  for (auto [name, value] : {std::pair{"ap", ap_status},
+                             std::pair{"dhcp", ap_status},
+                             std::pair{"nat", nat_status}}) {
+    auto s = cJSON_AddObjectToObject(j, name);
+    cJSON_AddBoolToObject(s, "available", true);
+    cJSON_AddStringToObject(s, "status", value);
+  }
+  // DNS local y DoH: encargos C y D. Sin ellos no hay protección DNS.
+  for (const char *name : {"dns", "doh"}) {
     auto s = cJSON_AddObjectToObject(j, name);
     cJSON_AddBoolToObject(s, "available", false);
     cJSON_AddStringToObject(s, "status", "unavailable");
   }
-  cJSON_AddNumberToObject(j, "client_count", 0);
+  cJSON_AddNumberToObject(j, "client_count", double(clients.count()));
   cJSON_AddNumberToObject(j, "rule_count", 0);
   if (!j || !cJSON_PrintPreallocated(j, out.state, sizeof(out.state), false))
     out.state[0] = 0;
   cJSON_Delete(j);
-  // El módulo Sanitizador es real (auditoría). La pasarela aún responde
-  // not_implemented y su estado/servicios siguen "unavailable": la capacidad
-  // no anuncia protección, solo que el modo y sus órdenes están disponibles.
+  // Auditoría y pasarela reales. DNS/DoH siguen "unavailable": la capacidad
+  // indica que el modo y sus órdenes están disponibles, no protección DNS.
   out.capabilities = {};
   out.capabilities.sanitizador = true;
   out.target_selected = false;
@@ -372,7 +440,15 @@ void Sanitizador::snapshot(ModuleSnapshot &out) const {
 // Solo laboratorio: recorre configure_upstream → audit (HTTPS válido) →
 // audit (HTTPS inválido) usando el mismo handle() que las órdenes BLE.
 void Sanitizador::selftest_tick() {
-  if (!active || selftest_step >= 3 || audit == Audit::WaitingLink ||
+  // Pasos: 0 upstream, 1 audit OK, 2 audit BAD, 3 configure_ap, 4 gateway,
+  // 5 en marcha (lista clientes cada 10 s), 6 fin. Los pasos 3–5 solo existen
+  // si sanitizador_selftest.h define SELFTEST_AP_SSID/SELFTEST_AP_PASSWORD.
+#if defined(SELFTEST_AP_SSID) && defined(SELFTEST_AP_PASSWORD)
+  constexpr int Last = 6;
+#else
+  constexpr int Last = 3;
+#endif
+  if (!active || selftest_step >= Last || audit == Audit::WaitingLink ||
       audit == Audit::Running)
     return;
   // Hora de laboratorio solo si nadie ha fijado una válida con set_time.
@@ -381,6 +457,7 @@ void Sanitizador::selftest_tick() {
     tv.tv_sec = time_t(SELFTEST_EPOCH);
     settimeofday(&tv, nullptr);
   }
+  static uint64_t next_clients = 0;
   ModuleReply reply;
   cJSON *args = cJSON_CreateObject();
   if (selftest_step == 0) {
@@ -389,7 +466,7 @@ void Sanitizador::selftest_tick() {
     handle({"sanitizador.configure_upstream", args, "selftest-config"}, reply);
     std::printf("[SANITIZADOR SELFTEST] configure_upstream: %s\n",
                 reply.error ? reply.error : "applied");
-  } else {
+  } else if (selftest_step <= 2) {
     cJSON_AddStringToObject(args, "dns_name", SELFTEST_DNS);
     cJSON_AddStringToObject(args, "https_url", selftest_step == 1
                                                    ? SELFTEST_HTTPS_OK
@@ -400,10 +477,43 @@ void Sanitizador::selftest_tick() {
     std::printf("[SANITIZADOR SELFTEST] audit %s: %s\n", id,
                 reply.error ? reply.error : "job aceptado");
   }
+#if defined(SELFTEST_AP_SSID) && defined(SELFTEST_AP_PASSWORD)
+  else if (selftest_step == 3) {
+    cJSON_AddStringToObject(args, "ssid", SELFTEST_AP_SSID);
+    cJSON_AddStringToObject(args, "wifi_password", SELFTEST_AP_PASSWORD);
+    cJSON_AddStringToObject(args, "ipv4", "192.168.50.1");
+    cJSON_AddStringToObject(args, "netmask", "255.255.255.0");
+    handle({"sanitizador.configure_ap", args, "selftest-ap"}, reply);
+    std::printf("[SANITIZADOR SELFTEST] configure_ap: %s\n",
+                reply.error ? reply.error : "applied");
+  } else if (selftest_step == 4) {
+    handle({"sanitizador.gateway_start", args, "selftest-gateway"}, reply);
+    std::printf("[SANITIZADOR SELFTEST] gateway_start: %s (conecta un "
+                "cliente al AP)\n", reply.error ? reply.error : "applied");
+    next_clients = 0;
+  } else if (selftest_step == 5) {
+    uint64_t now = context->now_ms();
+    if (now >= next_clients) {
+      next_clients = now + 10000;
+      ModuleSnapshot snap;
+      snapshot(snap);
+      std::printf("[SANITIZADOR SELFTEST] estado %s\n", snap.state);
+      cJSON_AddNullToObject(args, "after");
+      cJSON_AddNumberToObject(args, "limit", 4);
+      handle({"sanitizador.clients", args, "selftest-clients"}, reply);
+      std::printf("[SANITIZADOR SELFTEST] clientes %s\n",
+                  reply.error ? reply.error : reply.result);
+    }
+    cJSON_Delete(args);
+    if (!gateway_active() && gateway != Gateway::Starting)
+      selftest_step = Last; // pasarela detenida o en error: fin
+    return;                 // se queda listando mientras dure el modo
+  }
+#endif
   cJSON_Delete(args);
   // Un error detiene la secuencia para no repetir en bucle.
-  selftest_step = reply.error ? 3 : selftest_step + 1;
-  if (selftest_step == 3)
+  selftest_step = reply.error ? Last : selftest_step + 1;
+  if (selftest_step == Last)
     std::printf("[SANITIZADOR SELFTEST] secuencia terminada\n");
 }
 #endif
