@@ -111,7 +111,8 @@ export async function buildHost(suite) {
     run('c++', [...flags, '-I'+join(firmware,'test/stubs/connectivity'),
       '-I'+join(firmware,'test/transports/include'),
       ...sources, join(sketch,'src/sentinel/connectivity_config.cpp'),
-      join(sketch,'src/sentinel/network.cpp'), join(firmware,'test/connectivity_test.cpp'),
+      join(sketch,'src/sentinel/network.cpp'), join(sketch,'src/sentinel/mqtt_discovery.cpp'),
+      join(firmware,'test/connectivity_test.cpp'),
       join(cache,'cJSON.o'), crypto, '-o', connectivityBinary]);
     run(connectivityBinary);
   }

@@ -9,7 +9,8 @@ namespace sentinel {
 // generation.
 class MqttDns {
 public:
-  bool resolve(const char *, IPAddress &, const std::atomic<bool> &cancel);
+  enum class Result { Resolved, Failed, NoMemory };
+  Result resolve(const char *, IPAddress &, const std::atomic<bool> &cancel);
 
 private:
   struct Query;

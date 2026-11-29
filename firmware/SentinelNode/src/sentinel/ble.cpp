@@ -1,7 +1,9 @@
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "esp_random.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "host/ble_gap.h"
@@ -304,7 +306,8 @@ bool ble_init() {
         "BLE store incompatible; data preserved; see sketch README recovery");
     return false;
   }
-  outgoing = xQueueCreate(12, sizeof(Tx));
+  // Application messages are copied by tasks; NimBLE and radio buffers stay internal.
+  outgoing = xQueueCreateWithCaps(12, sizeof(Tx), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   confirmation = xSemaphoreCreateBinary();
   if (!outgoing || !confirmation || nimble_port_init() != ESP_OK)
     return false;
@@ -354,8 +357,9 @@ bool ble_init() {
   nimble_port_freertos_init(host);
   return true;
 }
+bool ble_output_ready() { return outgoing && subscribed; }
 bool ble_send(const char *json, size_t n, uint32_t session) {
-  if (!outgoing || !subscribed || !n || n > MaxMessage)
+  if (!ble_output_ready() || !n || n > MaxMessage)
     return false;
   Tx tx = {};
   memcpy(tx.bytes, json, n);

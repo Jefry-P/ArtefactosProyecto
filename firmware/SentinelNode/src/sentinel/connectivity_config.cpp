@@ -4,8 +4,9 @@
 
 namespace sentinel {
 namespace {
-// Fixed size/version: reject incompatible installs, never migrate or format NVS.
-constexpr unsigned char Header[8] = {'S', 'N', 'C', 'F', 3, 0, 0, 0};
+// v4 uses an empty URI for automatic discovery. v3 required a manual URI.
+constexpr unsigned char LegacyHeader[8] = {'S', 'N', 'C', 'F', 3, 0, 0, 0};
+constexpr unsigned char Header[8] = {'S', 'N', 'C', 'F', 4, 0, 0, 0};
 struct Record {
   unsigned char header[sizeof(Header)] = {};
   ConnectivityConfig config;
@@ -63,14 +64,18 @@ bool copy(char (&out)[N], const cJSON *args, const char *key) {
 } // namespace
 
 bool ConnectivityConfig::valid() const {
+  static constexpr char EmptyUri[sizeof(uri)] = {};
   return text(ssid, 1, 32, true) && text(wifi_password, 0, 63, true) &&
-         text(uri, 1, 256, true) && mqtt_uri_valid(uri);
+         (automatic() ? !memcmp(uri, EmptyUri, sizeof(uri))
+                      : text(uri, 1, 256, true) && mqtt_uri_valid(uri));
 }
 bool ConnectivityConfig::from_args(const cJSON *args) {
-  return fields(args, "ssid,wifi_password,mqtt_uri") &&
-         copy(ssid, args, "ssid") && copy(wifi_password, args, "wifi_password") &&
-         copy(uri, args, "mqtt_uri") &&
-         valid();
+  const bool manual = cJSON_GetObjectItemCaseSensitive(args, "mqtt_uri");
+  if (!fields(args, manual ? "ssid,wifi_password,mqtt_uri" : "ssid,wifi_password") ||
+      !copy(ssid, args, "ssid") || !copy(wifi_password, args, "wifi_password"))
+    return false;
+  wipe(uri, sizeof(uri));
+  return (!manual || (copy(uri, args, "mqtt_uri") && !automatic())) && valid();
 }
 ConnectivityLoad load_connectivity(ConnectivityConfig &out) {
   nvs_handle_t handle;
@@ -88,9 +93,13 @@ ConnectivityLoad load_connectivity(ConnectivityConfig &out) {
   Record record;
   if (status == ESP_OK && size == sizeof(record)) {
     status = nvs_get_blob(handle, Key, &record, &size);
-    if (status == ESP_OK && (size != sizeof(record) ||
-        memcmp(record.header, Header, sizeof(Header)) || !record.config.valid()))
-      status = ESP_FAIL;
+    if (status == ESP_OK) {
+      const bool legacy = !memcmp(record.header, LegacyHeader, sizeof(Header));
+      if (size != sizeof(record) ||
+          (!legacy && memcmp(record.header, Header, sizeof(Header))) ||
+          (legacy && record.config.automatic()) || !record.config.valid())
+        status = ESP_FAIL;
+    }
   } else if (status == ESP_OK)
     status = ESP_FAIL;
   nvs_close(handle);

@@ -1,16 +1,16 @@
 .san-screen{display:grid;gap:20px;margin:20px 0}
 .san-screen .card{margin-bottom:0}
 .san-screen .dashboard-grid{margin:0}
-.san-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:8px 0 14px}
+.san-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:12px;margin:8px 0 14px}
 .san-stats div{display:grid;gap:4px;border:1px solid #e5eaf2;border-radius:7px;padding:10px}
-.san-stats span{font-size:11px;color:#7d8b9e}
+.san-stats span{font-size:11px;color:var(--ink-muted)}
 .san-stats strong{font-size:16px;font-weight:600}
 .san-checks{margin-top:18px}
 .san-check{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #edf0f5}
-.san-check small{display:block;font-size:11px;color:#8a98ab;margin-top:3px}
+.san-check small{display:block;font-size:11px;color:var(--ink-muted);margin-top:3px}
 .san-check>div:last-child{text-align:right}
 .san-check-row{display:flex;gap:8px;align-items:center;margin:4px 0 14px;font-size:12px}
 .san-check-row input{width:auto}
-.san-inline{margin:0;padding:0;border:0}
+.san-screen .san-inline{margin:0;padding:0;border:0}
 .san-screen table{min-width:420px}
 @media(max-width:600px){.san-screen .section-top{align-items:flex-start;flex-direction:column}.san-screen .card-actions button{flex:1 1 150px}}

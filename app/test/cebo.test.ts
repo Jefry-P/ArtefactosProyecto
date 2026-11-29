@@ -5,7 +5,7 @@ import {ceboRows,whenLabel} from '../src/features/cebo/model';
 import type {NodeEvent} from '../src/protocol';
 
 test('ceboRows keeps only Cebo interactions, newest first, with origin and no credentials',()=>{
- let t=0;const node=new SimulatedNode({now:()=>t,bootId:'boot-cebo',profile:'cebo'});
+ let t=0;const node=new SimulatedNode({now:()=>t,bootId:'boot-cebo',profile:'cebo',provisioning:{configured:true}});
  const events:NodeEvent[]=[];
  for(let i=0;i<40;i++){t+=1000;for(const m of node.tick())if(m.type==='event')events.unshift(m as NodeEvent);}
  const rows=ceboRows(events);

@@ -7,6 +7,7 @@ extern esp_event_base_t WIFI_EVENT, IP_EVENT;
 constexpr int WIFI_EVENT_SCAN_DONE = 1, WIFI_EVENT_STA_CONNECTED = 2,
               WIFI_EVENT_STA_DISCONNECTED = 3, WIFI_EVENT_AP_STACONNECTED = 4,
               WIFI_EVENT_AP_STADISCONNECTED = 5, IP_EVENT_STA_GOT_IP = 6,
+              IP_EVENT_STA_LOST_IP = 7,
               ESP_EVENT_ANY_ID = -1;
 struct esp_netif_obj {};
 using esp_netif_t = esp_netif_obj;

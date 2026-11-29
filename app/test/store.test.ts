@@ -24,9 +24,9 @@ test('live bootB -> retained old bootA -> live bootB preserves current boot',()=
  s.getState().receive(b,'ble',false,1000);s.getState().receive(a,'mqtt',true,1001);assert.equal(s.getState().snapshot?.boot_id,'bootB');assert.equal(s.getState().stale,false);
  s.getState().receive({...b,uptime_ms:2000,seq:2},'ble',false,2000);assert.equal(s.getState().snapshot?.uptime_ms,2000);assert.equal(s.getState().stale,false);
 });
-test('reboot leaves old command unresolved and old boot cannot return',()=>{
+test('a live new boot interrupts unconfirmed commands and rejects old snapshots',()=>{
  const s=setup();s.getState().receive(fixture,'ble',false,1000);s.getState().track(command(),1000);
- s.getState().receive({...fixture,boot_id:'new-boot',uptime_ms:10},'ble',false,1100);assert.equal(s.getState().commands[0].status,'sending');
+ s.getState().receive({...fixture,boot_id:'new-boot',uptime_ms:10},'ble',false,1100);assert.equal(s.getState().commands[0].status,'interrupted');
  s.getState().receive({...fixture,uptime_ms:2000},'mqtt',false,1200);assert.equal(s.getState().snapshot?.boot_id,'new-boot');
 });
 test('store never keeps private command arguments',()=>{
@@ -36,4 +36,12 @@ test('store never keeps private command arguments',()=>{
 test('older revision/uptime and other node rejected',()=>{
  const s=setup(),newer={...fixture,uptime_ms:2000,payload:{...fixture.payload,revision:2}};
  s.getState().receive(newer,'ble',false,1);s.getState().receive(fixture,'mqtt',false,2);s.getState().receive({...newer,device_id:'other'},'mqtt',false,3);assert.equal(s.getState().snapshot?.payload.revision,2);
+});
+test('a lost state query leaves pending while an uncertain mode change keeps its correlation',()=>{
+ const s=setup().getState;
+ const query=makeCommand({version:1,device_id:fixture.device_id,boot_id:fixture.boot_id,revision:0,uptime_ms:1000,max_message_bytes:2048},{operation:'get_state',args:{}},'query');
+ s().track(query,1000);s().sent('query');
+ s().track(command(),1000);s().uncertain('cmd-1');
+ s().tick(31000);
+ assert.deepEqual(s().commands.map(c=>c.status),['interrupted','pending']);
 });

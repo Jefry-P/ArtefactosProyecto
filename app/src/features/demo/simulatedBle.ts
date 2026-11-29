@@ -38,7 +38,7 @@ export class SimulatedBle implements Transport {
  }
  async send(message:NodeCommand){
   if(!this.connected)throw new Error('BLE desconectado.');
-  this.deliver(this.node.handle(message));
+  this.deliver(await this.node.handle(message));
  }
  /** One simulated second. Public so tests can drive time without timers. */
  tickOnce(){if(this.connected)this.deliver(this.node.tick());}

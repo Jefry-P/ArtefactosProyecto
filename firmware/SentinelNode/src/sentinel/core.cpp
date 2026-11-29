@@ -688,6 +688,8 @@ const char *requested_profile(const char *mode, Profile *out) {
 const char *Runtime::transition(Profile target, Resources &r) {
   if (!healthy && target != Profile::Idle)
     return "resource_error";
+  if (target == Profile::Cebo && !r.connectivity_configured())
+    return "resource_error";
   phase = "transitioning";
   if (!r.stop_network() || !r.network_released()) {
     phase = "error";

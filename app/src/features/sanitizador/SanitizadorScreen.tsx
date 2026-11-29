@@ -1,12 +1,17 @@
-import {useEffect,useState,type FormEvent,type ReactNode} from 'react';
+import {type FormEvent,type ReactNode} from 'react';
 import {useStore} from 'zustand';
 import type {V2AuditCheck,V2AuditEvidence,V2LinkState,V2ServiceState} from '@sentinel/contracts';
 import {nodeStore} from '../../store';
 import {controller} from '../../controller';
+import {runCommand,useAction} from '../../actions';
+import {PaginatedTable} from '../../Pagination';
 import type {NodeRequest} from '../../protocol';
 import {demoMode} from '../demo/flag';
 import {auditEvents,blockedDomains,createSanitizadorSession,formatBytes} from './model';
 import './sanitizador.css';
+
+type Action = NodeRequest['operation'] | 'clients-more' | 'rules-more' | `remove:${string}`;
+
 export const sanitizadorSession=createSanitizadorSession(controller);
 const linkLabels:Record<V2LinkState,string>={disconnected:'Desconectada',connecting:'Conectando',connected:'Conectada',error:'Error'};
 const auditLabels={idle:'Sin auditoría',running:'En ejecución',complete:'Completada',error:'Error'};
@@ -24,25 +29,28 @@ function Origin({origin}:{origin:'real'|'simulated'|null}){
 }
 export default function SanitizadorScreen(){
  const state=useStore(nodeStore),view=useStore(sanitizadorSession.view);
- const [busy,setBusy]=useState(false);
- useEffect(()=>setBusy(false),[state.deviceId]);
+ const {busy,run:runAction}=useAction(state.setError);
  const p=state.snapshot?.version===2?state.snapshot.payload:null,mod=p?.profile==='sanitizador'?p.module:null;
  const live=state.links.ble==='connected'&&!state.stale&&state.snapshot?.boot_id===state.metadata?.boot_id;
  const ready=live&&p?.phase==='ready'&&mod!==null;
  const metrics=state.metrics.sanitizador,values=metrics&&metrics.version===2&&metrics.payload.scope==='sanitizador'?metrics.payload.values:null;
  const audits=auditEvents(state.events),audit=view.audit??audits[0]?.audit??null,auditOrigin=view.audit?null:(audits[0]?.origin??null);
- const blocked=blockedDomains(state.events).slice(0,15);
- async function run(request:NodeRequest):Promise<boolean>{
-  setBusy(true);state.setError(null);
-  try{await controller.send(request,'ble');return true;}
-  catch(e){state.setError(e instanceof Error?e.message:'No se pudo completar la operación.');return false;}
-  finally{setBusy(false);}
+ const blocked=blockedDomains(state.events);
+ const actionBusy=(action:Action)=>busy===action;
+ const configuring=actionBusy('sanitizador.configure_upstream')||(live&&mod?.upstream==='connecting');
+ const auditing=actionBusy('sanitizador.audit')||(live&&mod?.audit_status==='running');
+ const starting=actionBusy('sanitizador.gateway_start')||(live&&mod?.gateway_status==='starting');
+ function run(request:NodeRequest,action:Action=request.operation){
+  return runAction(action,signal=>runCommand(request,{channel:'ble',signal}));
  }
  async function configureUpstream(e:FormEvent<HTMLFormElement>){
   e.preventDefault();const form=e.currentTarget,data=new FormData(form);
-  const request:NodeRequest={operation:'sanitizador.configure_upstream',args:{ssid:String(data.get('ssid')??''),wifi_password:String(data.get('wifi_password')??'')}};
+  const request={operation:'sanitizador.configure_upstream',args:{ssid:String(data.get('ssid')??''),wifi_password:String(data.get('wifi_password')??'')}} satisfies NodeRequest;
   (form.elements.namedItem('wifi_password') as HTMLInputElement).value='';data.delete('wifi_password');
-  try{await run(request);}finally{if('wifi_password' in request.args)request.args.wifi_password='';form.reset();}
+  const clearPassword=()=>{request.args.wifi_password='';};
+  try{
+   await runAction(request.operation,signal=>runCommand(request,{channel:'ble',signal,onSent:clearPassword}));
+  }finally{clearPassword();form.reset();}
  }
  async function startAudit(e:FormEvent<HTMLFormElement>){
   e.preventDefault();const data=new FormData(e.currentTarget);
@@ -52,8 +60,10 @@ export default function SanitizadorScreen(){
   e.preventDefault();const form=e.currentTarget,data=new FormData(form);
   const domain=String(data.get('domain')??'').trim().toLowerCase().replace(/\.$/,'');
   const action=data.get('action')==='allow'?'allow':'block';
-  const ok=await run({operation:'sanitizador.rules.put',args:{rule_id:'rule-'+crypto.randomUUID().slice(0,8),domain,action,include_subdomains:data.get('include_subdomains')==='on'}});
-  if(ok)form.reset();
+  await runAction('sanitizador.rules.put',async signal=>{
+   await runCommand({operation:'sanitizador.rules.put',args:{rule_id:'rule-'+crypto.randomUUID().slice(0,8),domain,action,include_subdomains:data.get('include_subdomains')==='on'}},{channel:'ble',signal});
+   if(!signal.aborted)form.reset();
+  });
  }
  const banner=demoMode&&<div className="notice" role="status"><strong>Modo demostración.</strong> Todo lo que ves aquí lo genera un nodo simulado dentro de la app. No viene del ESP32 ni de una red real.</div>;
  if(!mod)return <section className="card san-screen" aria-label="Auditor y Sanitizador">{banner}<h2>Auditor y Sanitizador</h2><p className="muted">{state.snapshot?'Modo detenido. Selecciona el perfil Sanitizador en la pestaña General; el contenido aparece cuando el nodo confirma el cambio.':'Conecta un nodo por BLE para ver esta sección.'}</p></section>;
@@ -69,17 +79,17 @@ export default function SanitizadorScreen(){
     <form onSubmit={e=>void configureUpstream(e)} autoComplete="off"><fieldset disabled={!idle||mod.gateway_status!=='stopped'}>
      <Field label="Nombre de la red (SSID)"><input required name="ssid" maxLength={32}/></Field>
      <Field label="Contraseña Wi-Fi"><input name="wifi_password" type="password" maxLength={63} autoComplete="new-password"/></Field>
-     <button type="submit">Enviar y conectar</button></fieldset></form>
+     <button type="submit" aria-busy={configuring} disabled={configuring}>Enviar y conectar</button></fieldset></form>
     <p className="muted">La contraseña viaja una sola vez por BLE protegido y no se guarda en el historial ni en la lista de órdenes. Detén la pasarela antes de cambiar de red.{demoMode?' En la demostración, el nombre DEMO-FALLO provoca un error de conexión para probar ese caso.':''}</p>
-    <div className="card-actions"><button disabled={!idle||mod.upstream!=='connected'||mod.gateway_status!=='stopped'} onClick={()=>void run({operation:'sanitizador.gateway_start',args:{}})}>Iniciar pasarela</button><button className="subtle" disabled={!idle||mod.gateway_status==='stopped'} onClick={()=>void run({operation:'sanitizador.gateway_stop',args:{}})}>Detener pasarela</button></div>
+    <div className="card-actions"><button aria-busy={starting} disabled={!idle||mod.upstream!=='connected'||mod.gateway_status!=='stopped'} onClick={()=>void run({operation:'sanitizador.gateway_start',args:{}})}>Iniciar pasarela</button><button className="subtle" aria-busy={actionBusy('sanitizador.gateway_stop')} disabled={!idle||mod.gateway_status==='stopped'} onClick={()=>void run({operation:'sanitizador.gateway_stop',args:{}})}>Detener pasarela</button></div>
    </section>
    <section className="card"><p className="eyebrow">COMPROBACIONES A LA RED EXTERNA</p><h2>Auditoría</h2>
     <form onSubmit={e=>void startAudit(e)}><fieldset disabled={!idle||mod.upstream!=='connected'||mod.audit_status==='running'}>
      <Field label="Nombre DNS a resolver"><input required name="dns_name" defaultValue="example.com"/></Field>
      <Field label="URL HTTPS a verificar"><input required name="https_url" type="url" defaultValue="https://example.com/"/></Field>
      <Field label="URL para detectar portal cautivo"><input required name="portal_url" type="url" defaultValue="http://connectivitycheck.gstatic.com/generate_204"/></Field>
-     <button type="submit">Ejecutar auditoría</button></fieldset></form>
-    <div className="card-actions"><button className="subtle" disabled={!idle||!mod.audit_job_id} onClick={()=>{if(mod.audit_job_id)void run({operation:'sanitizador.audit_result',args:{job_id:mod.audit_job_id}});}}>Consultar resultado</button></div>
+     <button type="submit" aria-busy={auditing}>Ejecutar auditoría</button></fieldset></form>
+    <div className="card-actions"><button className="subtle" aria-busy={actionBusy('sanitizador.audit_result')} disabled={!idle||!mod.audit_job_id} onClick={()=>{if(mod.audit_job_id)void run({operation:'sanitizador.audit_result',args:{job_id:mod.audit_job_id}});}}>Consultar resultado</button></div>
     {mod.audit_status==='running'&&<p className="muted" role="status">Auditoría en curso. El resultado aparece cuando el nodo lo informa.</p>}
     {audit?<div className="san-checks"><div className="section-top"><h3>Resultado {audit.job_id.slice(0,8)}</h3><Origin origin={auditOrigin}/></div>
      {([['DNS',audit.dns],['HTTPS',audit.https],['Portal cautivo',audit.portal]] as const).map(([label,check])=><div key={label} className="san-check"><div><strong>{label}</strong><small>{check.evidence.map(code=>evidenceLabels[code]).join(' · ')}</small></div><div><span className={'badge '+(check.status==='ok'?'good':check.status==='failed'?'warning':'')}>{checkLabels[check.status]}</span><small>{check.response_ms===null?'Sin tiempo medido':`${check.response_ms} ms`}</small></div></div>)}
@@ -92,22 +102,31 @@ export default function SanitizadorScreen(){
     :<p className="muted empty-line">Sin métricas todavía. Aparecen cuando la pasarela está en ejecución.</p>}
    <p className="muted">Los bytes son tráfico IPv4 contado por el nodo (1 KiB = 1024 B). No es el rendimiento de la señal de radio.</p>
   </section>
-  <section className="card"><div className="section-top"><div><p className="eyebrow">DISPOSITIVOS EN EL PUNTO DE ACCESO</p><h2>Clientes conectados</h2></div><div className="card-actions san-inline"><button className="subtle" disabled={!idle} onClick={()=>void run({operation:'sanitizador.clients',args:{after:null,limit:4}})}>Actualizar lista</button>{view.clientsNext!==null&&<button className="subtle" disabled={!idle} onClick={()=>{const after=view.clientsNext;if(after!==null)void run({operation:'sanitizador.clients',args:{after,limit:4}});}}>Cargar más</button>}</div></div>
-   {view.clientsLoaded?(view.clients.length?<div className="table-scroll"><table><thead><tr><th>MAC</th><th>IP</th><th>Señal (RSSI)</th><th>Subida</th><th>Bajada</th></tr></thead><tbody>{view.clients.map(c=><tr key={c.mac}><td>{c.mac}</td><td>{c.ipv4}</td><td>{c.rssi===null?<>No disponible<small>{c.rssi_reason?rssiReasons[c.rssi_reason]:''}</small></>:`${c.rssi} dBm`}</td><td>{formatBytes(c.ipv4_upload_bytes)}</td><td>{formatBytes(c.ipv4_download_bytes)}</td></tr>)}</tbody></table></div>:<p className="muted empty-line">No hay clientes conectados.</p>)
+  <section className="card"><div className="section-top"><div><p className="eyebrow">DISPOSITIVOS EN EL PUNTO DE ACCESO</p><h2>Clientes conectados</h2></div><div className="card-actions san-inline"><button className="subtle" aria-busy={actionBusy('sanitizador.clients')} disabled={!idle} onClick={()=>void run({operation:'sanitizador.clients',args:{after:null,limit:4}})}>Actualizar lista</button>{view.clientsNext!==null&&<button className="subtle" aria-busy={actionBusy('clients-more')} disabled={!idle} onClick={()=>{const after=view.clientsNext;if(after!==null)void run({operation:'sanitizador.clients',args:{after,limit:4}},'clients-more');}}>Cargar más</button>}</div></div>
+   {view.clientsLoaded?(view.clients.length?<PaginatedTable key={state.deviceId} label="Clientes conectados" rows={view.clients} pageSize={4}
+     headers={['MAC','IP','Señal (RSSI)','Subida','Bajada']}>
+    {c=><tr key={c.mac}><td>{c.mac}</td><td>{c.ipv4}</td><td>{c.rssi===null?<>No disponible<small>{c.rssi_reason?rssiReasons[c.rssi_reason]:''}</small></>:`${c.rssi} dBm`}</td><td>{formatBytes(c.ipv4_upload_bytes)}</td><td>{formatBytes(c.ipv4_download_bytes)}</td></tr>}
+   </PaginatedTable>:<p className="muted empty-line">No hay clientes conectados.</p>)
     :<p className="muted empty-line">Pulsa «Actualizar lista» para consultar al nodo.</p>}
    <p className="muted">El RSSI es el de cada cliente. El contrato no define la señal de la red externa.</p>
   </section>
   <div className="dashboard-grid">
-   <section className="card"><div className="section-top"><div><p className="eyebrow">FILTRADO POR DOMINIO</p><h2>Reglas</h2></div><button className="subtle" disabled={!idle} onClick={()=>void run({operation:'sanitizador.rules.list',args:{after:null,limit:4}})}>Actualizar reglas</button></div>
+   <section className="card"><div className="section-top"><div><p className="eyebrow">FILTRADO POR DOMINIO</p><h2>Reglas</h2></div><button className="subtle" aria-busy={actionBusy('sanitizador.rules.list')} disabled={!idle} onClick={()=>void run({operation:'sanitizador.rules.list',args:{after:null,limit:4}})}>Actualizar reglas</button></div>
     <form onSubmit={e=>void putRule(e)}><fieldset disabled={!idle}><div className="form-grid"><Field label="Dominio"><input required name="domain" placeholder="tracker.example"/></Field><Field label="Acción"><select name="action" defaultValue="block"><option value="block">Bloquear</option><option value="allow">Permitir</option></select></Field></div>
-     <label className="san-check-row"><input type="checkbox" name="include_subdomains" defaultChecked/> Incluir subdominios</label><button type="submit">Guardar regla</button></fieldset></form>
+     <label className="san-check-row"><input type="checkbox" name="include_subdomains" defaultChecked/> Incluir subdominios</label><button type="submit" aria-busy={actionBusy('sanitizador.rules.put')}>Guardar regla</button></fieldset></form>
     {demoMode&&<p className="muted">Demostración: el nodo simulado consulta dominios de prueba (por ejemplo tracker.example) y también cualquier dominio que guardes aquí. El bloqueo se ve cuando la pasarela está en ejecución.</p>}
-    {view.rules.length?<div className="table-scroll"><table><thead><tr><th>Dominio</th><th>Acción</th><th></th></tr></thead><tbody>{view.rules.map(r=><tr key={r.rule_id}><td>{r.domain}<small>{r.include_subdomains?'con subdominios':'solo este dominio'}</small></td><td>{r.action==='block'?'Bloquear':'Permitir'}</td><td><button className="subtle" disabled={!idle} onClick={()=>void run({operation:'sanitizador.rules.remove',args:{rule_id:r.rule_id}})}>Quitar</button></td></tr>)}</tbody></table></div>
+    {view.rules.length?<PaginatedTable key={state.deviceId} label="Reglas" rows={view.rules} pageSize={4}
+      headers={['Dominio','Acción','Acciones']}>
+     {r=><tr key={r.rule_id}><td>{r.domain}<small>{r.include_subdomains?'con subdominios':'solo este dominio'}</small></td><td>{r.action==='block'?'Bloquear':'Permitir'}</td><td><button className="subtle" aria-busy={actionBusy(`remove:${r.rule_id}`)} disabled={!idle} onClick={()=>void run({operation:'sanitizador.rules.remove',args:{rule_id:r.rule_id}},`remove:${r.rule_id}`)}>Quitar</button></td></tr>}
+    </PaginatedTable>
      :<p className="muted empty-line">{view.rulesLoaded?'No hay reglas.':'Sin reglas cargadas. Pulsa «Actualizar reglas» para consultar al nodo.'}</p>}
-    {view.rulesNext!==null&&<div className="card-actions"><button className="subtle" disabled={!idle} onClick={()=>{const after=view.rulesNext;if(after!==null)void run({operation:'sanitizador.rules.list',args:{after,limit:4}});}}>Cargar más reglas</button></div>}
+    {view.rulesNext!==null&&<div className="card-actions"><button className="subtle" aria-busy={actionBusy('rules-more')} disabled={!idle} onClick={()=>{const after=view.rulesNext;if(after!==null)void run({operation:'sanitizador.rules.list',args:{after,limit:4}},'rules-more');}}>Cargar más reglas</button></div>}
    </section>
    <section className="card"><p className="eyebrow">EVENTOS DNS RECIBIDOS</p><h2>Dominios bloqueados recientes</h2>
-    {blocked.length?<div className="table-scroll"><table><thead><tr><th>Dominio</th><th>Cliente</th><th>Origen</th></tr></thead><tbody>{blocked.map(b=><tr key={b.id}><td>{b.domain}<small>uptime {(b.uptimeMs/1000).toFixed(0)} s</small></td><td>{b.client}</td><td><Origin origin={b.origin}/></td></tr>)}</tbody></table></div>
+    {blocked.length?<PaginatedTable key={state.deviceId} label="Dominios bloqueados recientes" rows={blocked}
+      headers={['Dominio','Cliente','Origen']}>
+     {b=><tr key={b.id}><td>{b.domain}<small>uptime {(b.uptimeMs/1000).toFixed(0)} s</small></td><td>{b.client}</td><td><Origin origin={b.origin}/></td></tr>}
+    </PaginatedTable>
      :<p className="muted empty-line">Sin bloqueos registrados.</p>}
     <p className="muted">Un bloqueo significa que una regla coincidió con la consulta. No indica por sí solo una amenaza.</p>
    </section>

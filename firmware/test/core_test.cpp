@@ -74,6 +74,7 @@ struct MemoryStore : Store {
   bool missing() const override { return absent; }
 };
 struct FakeResources : Resources {
+  bool connectivity_configured() const override { return true; }
   bool stop_ok = true, start_ok = true, leased = false;
   int starts = 0, stops = 0;
   bool stop_network() override {

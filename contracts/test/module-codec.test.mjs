@@ -181,6 +181,14 @@ test('channel and identity admission are explicit and never execute a command', 
   assert.equal(checkModuleCommandAdmission(secret, { ...context, encrypted: false }), 'unauthorized');
   assert.equal(checkModuleCommandAdmission(secret, { ...context, deviceId: 'other-node' }), 'unauthorized');
   assert.equal(checkModuleCommandAdmission(secret, { ...context, retained: true }), 'invalid_message');
+  const automatic = structuredClone(secret);
+  delete automatic.payload.args.mqtt_uri;
+  assert.deepEqual(decodeModuleMessage(encodeModuleMessage(automatic)), automatic);
+  assert.equal(checkModuleCommandAdmission(automatic, { ...context, channel: 'mqtt' }), 'unauthorized');
+  const retry = await fixture('cebo.retry_mqtt.valid.json');
+  assert.equal(checkNewModuleCommandContext(retry, { ...context, profile: 'idle' }), 'invalid_state');
+  assert.equal(checkNewModuleCommandContext(retry, { ...context, profile: 'cebo' }), null);
+  assert.equal(checkModuleCommandAdmission(retry, { ...context, profile: 'cebo', channel: 'mqtt' }), 'unauthorized');
   const capture = await fixture('escudo.capture_start.valid.json');
   assert.equal(checkNewModuleCommandContext(capture, { ...context, profile: 'escudo', targetSelected: true }), null);
   assert.equal(checkNewModuleCommandContext(capture, { ...context, profile: 'escudo', targetSelected: false }), 'invalid_state');

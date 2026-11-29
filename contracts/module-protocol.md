@@ -37,7 +37,13 @@ Los objetos no admiten propiedades desconocidas. Eventos, ACK, métricas y estad
 
 **Definición aprobada por el usuario el 2026-11-11:** cada `event.payload` v2 incluye `origin:"real"|"simulated"`. Es obligatorio y se conserva al retransmitir y almacenar, sin alterar el ID. Los fixtures compartidos son simulados; el productor físico etiqueta observaciones reales y el simulador etiqueta las suyas. El campo es una declaración de procedencia, no una prueba criptográfica: en BLE se comprueba el vínculo autenticado; en MQTT anónimo no se puede verificar la identidad del productor. Los eventos históricos v1 conservan su formato sin este campo; si no se conoce su procedencia por contexto confiable, el consumidor la muestra como desconocida, sin inventarla ni modificar el evento.
 
-El URI MQTT exige `mqtt://host[:puerto]`, sin usuario/contraseña/ruta/query/fragmento; `configure_connectivity` v1/v2 solo acepta ssid, wifi_password y mqtt_uri; no incluye CA ni cuentas MQTT. MQTT5/TCP y WS del MVP usan acceso anónimo en red de confianza, sin TLS/cuentas/roles/ACL. El formato previo MQTT/TLS se rechaza; actualizar app y firmware juntos y reaprovisionar por BLE. DoH conserva endpoint HTTPS sin credenciales, fragmento ni query de configuración y validación de certificados en su transporte real. El codec solo comprueba formato, no confianza TLS de HTTPS.
+La operación `configure_connectivity` recibe `ssid` y `wifi_password`. V1 requiere `mqtt_uri`. En v2, se omite `mqtt_uri` para buscar el broker al entrar en Cebo y se envía una URI válida para usar un destino manual. Una URI presente exige `mqtt://host[:puerto]`, sin usuario, contraseña, ruta, query ni fragmento. Los registros previos con URI conservan el destino manual. MQTT5/TCP y WS del MVP usan acceso anónimo en red de confianza. DoH conserva endpoint HTTPS sin credenciales, fragmento ni query de configuración y validación de certificados en su transporte real.
+
+Cada estado v2 del firmware actualizado incluye `connectivity_configured`. Vale `true` tras recuperar o guardar en NVS un registro válido de Wi-Fi y selección de broker, aunque `transport.mqtt` indique desconexión o error. El booleano omite los valores de configuración. Si vale `false`, `set_mode` hacia Cebo y el inicio de sus servicios se rechazan con `invalid_state`. Su omisión en un estado anterior indica que el lector desconoce el aprovisionamiento.
+
+El campo opcional `payload.mqtt_discovery` identifica firmware v2 compatible. `manual` indica que usa la URI guardada, `idle` que no hay búsqueda en curso, `searching` que está buscando, `found` que resolvió un destino y `failed` que falló la búsqueda o la conexión automática. Solo `transport.mqtt: "connected"` confirma sesión y suscripción MQTT. Si falta `mqtt_discovery`, la app ofrece el formulario manual. Un lector v2 estricto necesita el esquema actualizado para aceptar el campo.
+
+Una notificación BLE de estado puede incluir `cebo_button: true` cuando el botón físico intenta seleccionar Cebo, incluso si el supervisor rechaza el intento. Se dirige a la sesión BLE de la pulsación y se omite en respuestas a consultas, publicaciones MQTT e historial. El campo es opcional para conservar la lectura de snapshots anteriores. La app exige una notificación BLE vigente para abrir el diálogo de conectividad.
 
 ## Operaciones, ejemplos y consumidores
 
@@ -70,6 +76,7 @@ Cada enlace contiene un **ejemplo de datos ficticios**, no evidencia de una func
 | [cebo.stop](fixtures/v2/commands/cebo.stop.valid.json) | HTTP/Telnet Cebo/app | BLE o MQTT de Cebo |
 | [cebo.configure](fixtures/v2/commands/cebo.configure.valid.json) | Límites Cebo/app | BLE o MQTT de Cebo |
 | [cebo.stats](fixtures/v2/commands/cebo.stats.valid.json) | Métricas Cebo/app | BLE o MQTT de Cebo |
+| [cebo.retry_mqtt](fixtures/v2/commands/cebo.retry_mqtt.valid.json) con `args: {}` | Nuevo intento de conexión MQTT en Cebo con la configuración guardada | Solo BLE protegido |
 
 `set_mode` no inicia funciones no implementadas: el supervisor decide según capacidades reales. Escudo/Sanitizador requieren su modo activo; Escudo no se asocia a Wi-Fi ni usa MQTT directo. Configurar Cebo no permite eliminar HTTP o Telnet de su alcance final.
 
@@ -95,6 +102,7 @@ El helper también comprueba cantidad contra el límite solicitado, progreso de 
 | --- | --- |
 | get_state | null después de state individual, como v1; o `{kind:"state",state}` completo |
 | set_mode, configure_connectivity, set_time | null; reconciliar mediante estado/revisión |
+| cebo.retry_mqtt | null; seguir resultado con mqtt_discovery y transport.mqtt |
 | read_events | `{kind:"events",next_cursor,retained_from,retained_to,more,gap}` |
 | escudo.scan, sanitizador.audit | `{kind:"job",job_id}`; solo inicio/encolado |
 | escudo.networks | `{kind:"escudo.networks",scan_id,networks,next,more}` |

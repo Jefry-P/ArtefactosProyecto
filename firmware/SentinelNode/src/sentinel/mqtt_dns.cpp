@@ -34,18 +34,18 @@ void MqttDns::begin(void *arg) {
   else if (rc != ERR_INPROGRESS)
     complete(nullptr, nullptr, q);
 }
-bool MqttDns::resolve(const char *host, IPAddress &out,
-                      const std::atomic<bool> &cancel) {
+MqttDns::Result MqttDns::resolve(const char *host, IPAddress &out,
+                                const std::atomic<bool> &cancel) {
   if (out.fromString(host))
-    return !cancel.load();
+    return cancel ? Result::Failed : Result::Resolved;
   auto q = new (std::nothrow) Query;
   if (!q)
-    return false;
+    return Result::NoMemory;
   portENTER_CRITICAL(&mux);
   if (pending >= 2) {
     portEXIT_CRITICAL(&mux);
     delete q;
-    return false;
+    return Result::Failed;
   }
   ++pending;
   q->generation = ++generation;
@@ -55,7 +55,7 @@ bool MqttDns::resolve(const char *host, IPAddress &out,
   snprintf(q->host, sizeof(q->host), "%s", host);
   if (tcpip_try_callback(begin, q) != ERR_OK) {
     complete(nullptr, nullptr, q);
-    return false;
+    return Result::Failed;
   }
   uint32_t deadline = millis() + 1000;
   while (!cancel && static_cast<int32_t>(deadline - millis()) > 0) {
@@ -65,8 +65,9 @@ bool MqttDns::resolve(const char *host, IPAddress &out,
     portEXIT_CRITICAL(&mux);
     if (done) {
       char text[48];
-      return ok && ipaddr_ntoa_r(&ip, text, sizeof(text)) &&
-             out.fromString(text);
+      if (ok && ipaddr_ntoa_r(&ip, text, sizeof(text)) && out.fromString(text))
+        return Result::Resolved;
+      return Result::Failed;
     }
     delay(1);
   }
@@ -74,6 +75,6 @@ bool MqttDns::resolve(const char *host, IPAddress &out,
   portENTER_CRITICAL(&mux);
   ++generation;
   portEXIT_CRITICAL(&mux);
-  return false;
+  return Result::Failed;
 }
 } // namespace sentinel

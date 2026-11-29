@@ -3,11 +3,11 @@ import {
   type ModuleCommandContext, type V2AckMessage, type V2AckPayload, type V2AckResult,
   type V2AuditResult, type V2Capabilities, type V2Client, type V2CommandMessage,
   type V2Envelope, type V2ErrorCode, type V2EventMessage, type V2EventPayload,
-  type V2LinkState, type V2Message, type V2Metadata, type V2MetricsMessage,
+  type V2LinkState, type V2Message, type V2Metadata, type V2MetricsMessage, type V2MqttDiscovery,
   type V2Rule, type V2SanitizadorModule, type V2ServiceState, type V2StateMessage,
   type V2StatePayload,
 } from '@sentinel/contracts';
-import type {NodeMessage} from '../../protocol';
+import {PRIVATE_OPERATIONS, type NodeMessage} from '../../protocol';
 
 // SIMULATED NODE. It is not firmware and it does not run any real module.
 // It answers the same v2 contract a real node would, with invented data, so the
@@ -28,11 +28,15 @@ const CLIENT_SEEDS: SeedClient[] = [
 ];
 const DOMAINS = ['ads.example', 'news.example', 'tracker.example', 'mail.example', 'cdn.example', 'analytics.example'];
 const MAX_RULES = 16, MAX_EVENTS = 64, MAX_CACHE = 32, AUDIT_MS = 1500;
-type Phase = 'ready' | 'transitioning';
+type Phase = 'idle' | 'ready' | 'transitioning';
 type SimProfile = 'idle' | 'sanitizador' | 'cebo';
 export type SimChannel = 'ble' | 'mqtt';
 export type SimLinks = {ble: 'stopped' | 'advertising' | 'connected'; wifi: V2LinkState; mqtt: V2LinkState};
-export type SimulatedNodeOptions = {now?: () => number; bootId?: string; deviceId?: string; profile?: SimProfile; links?: SimLinks};
+type SimProvisioning = {configured: boolean; mqttMode?: 'automatic' | 'manual'};
+export type SimulatedNodeOptions = {
+  now?: () => number; bootId?: string; deviceId?: string; profile?: SimProfile;
+  links?: SimLinks; provisioning?: SimProvisioning; mqttAvailable?: () => boolean;
+};
 type CeboModule = Extract<V2StatePayload, {profile: 'cebo'}>['module'];
 type CeboValues = Extract<V2AckResult, {kind: 'cebo.stats'}>['values'];
 type CeboDetails = Extract<V2EventPayload, {name: 'cebo.interaction'}>['details'];
@@ -50,6 +54,10 @@ export class SimulatedNode {
   private revision = 1;
   private profile: SimProfile = 'idle';
   private lastCommand: string | null = null;
+  private readonly provisioning: SimProvisioning;
+  private readonly mqttAvailable: () => boolean;
+  private discovery: Exclude<V2MqttDiscovery, 'manual'> = 'idle';
+  private mqttDue: number | null = null;
   // Sanitizador runtime. It is reset every time the profile is entered.
   private upstream: V2LinkState = 'disconnected';
   private auditStatus: 'idle' | 'running' | 'complete' | 'error' = 'idle';
@@ -80,18 +88,33 @@ export class SimulatedNode {
   private events: V2EventMessage[] = [];
   private journalSeq = 0;
   private cache = new Map<string, {fingerprint: string; ack: V2AckMessage}>();
+  private commands = Promise.resolve();
 
   constructor(options: SimulatedNodeOptions = {}) {
     this.now = options.now ?? (() => performance.now());
     this.t0 = this.now();
     this.deviceId = options.deviceId ?? DEMO_DEVICE_ID;
     this.bootId = options.bootId ?? `demo-boot-${Date.now().toString(36)}`;
-    if (options.profile) this.profile = options.profile;
-    if (options.links) this.links = options.links;
-    this.ceboOn = this.profile === 'cebo'; // a node booted straight into Cebo starts its services
+    this.provisioning = options.provisioning ?? {configured: false};
+    this.mqttAvailable = options.mqttAvailable ?? (() => true);
+    if (options.profile && (options.profile !== 'cebo' || this.provisioning.configured))
+      this.profile = options.profile;
+    if (options.links) this.setLinks(options.links);
+    else if (this.profile === 'cebo') this.startMqtt();
+    this.ceboOn = this.profile === 'cebo'; // A seeded Cebo fixture starts with services running.
   }
   currentProfile(): SimProfile { return this.profile; }
-  setLinks(links: SimLinks): void { this.links = links; }
+  setLinks(links: SimLinks): void {
+    this.links = links;
+    this.mqttDue = null;
+    this.discovery = links.mqtt === 'connected' ? 'found'
+      : links.mqtt === 'connecting' ? 'searching' : links.mqtt === 'error' ? 'failed' : 'idle';
+  }
+
+  private startMqtt(): void {
+    this.setLinks({...this.links, wifi: 'connected', mqtt: 'connecting'});
+    this.mqttDue = this.uptime() + 1500;
+  }
 
   uptime(): number {
     this.lastUptime = Math.max(this.lastUptime, Math.max(0, Math.trunc(this.now() - this.t0)));
@@ -103,14 +126,24 @@ export class SimulatedNode {
   state(): V2StateMessage { return this.stateMessage(); }
 
   /** Process one command and return the messages to deliver, in order. The last one is the final ACK. */
-  handle(input: NodeMessage, channel: SimChannel = 'ble'): V2Message[] {
-    if (input.version !== 2 || input.type !== 'command') return [];
-    const command: V2CommandMessage = input;
+  handle(input: NodeMessage, channel: SimChannel = 'ble'): Promise<V2Message[]> {
+    const result = this.commands.then(() => this.process(input, channel));
+    this.commands = result.then(() => {});
+    return result;
+  }
+
+  private async process(input: NodeMessage, channel: SimChannel): Promise<V2Message[]> {
     try {
+      if (input.version !== 2 || input.type !== 'command') return [];
+      const command: V2CommandMessage = input;
       const context = this.context(channel);
       const early = checkModuleCommandAdmission(command, context);
       if (early) return [this.reject(command.payload.command_id, early)];
-      const fingerprint = JSON.stringify(command.payload);
+      let fingerprint = JSON.stringify(command.payload);
+      if (PRIVATE_OPERATIONS.has(command.payload.operation)) {
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(fingerprint));
+        fingerprint = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+      }
       const cached = this.cache.get(command.payload.command_id);
       if (cached) return cached.fingerprint === fingerprint ? [cached.ack] : [this.reject(command.payload.command_id, 'id_conflict')];
       const late = checkNewModuleCommandContext(command, context);
@@ -126,6 +159,10 @@ export class SimulatedNode {
     this.ticks++;
     const out: V2Message[] = [];
     if (this.profile === 'cebo') {
+      if (this.mqttDue !== null && this.uptime() >= this.mqttDue) {
+        this.setLinks({...this.links, mqtt: this.mqttAvailable() ? 'connected' : 'error'});
+        out.push(this.stateMessage());
+      }
       this.ceboTick(out);
       if (this.ceboOn && this.ticks % 2 === 0) out.push(this.ceboMetricsMessage());
       return out;
@@ -173,16 +210,26 @@ export class SimulatedNode {
       case 'get_state':
         return done([this.stateMessage(), applied()]);
       case 'set_time':
+        return done([applied()]);
       case 'configure_connectivity':
-        return done([applied()]); // Not simulated: secrets are never stored.
+        if (this.profile === 'sanitizador') return fail('invalid_state');
+        if (this.profile === 'cebo' && this.links.mqtt !== 'disconnected') return fail('busy');
+        this.provisioning.configured = true;
+        this.provisioning.mqttMode = p.args.mqtt_uri === undefined ? 'automatic' : 'manual';
+        if (this.profile === 'cebo') this.startMqtt();
+        this.revision++;
+        this.lastCommand = id;
+        return done([this.stateMessage(), applied()]);
       case 'set_mode': {
         const mode = p.args.mode;
         if (mode !== 'idle' && mode !== 'sanitizador' && mode !== 'cebo') return fail('not_implemented');
+        if (mode === 'cebo' && !this.provisioning.configured) return fail('invalid_state');
         if (mode === this.profile) return done([this.stateMessage(), applied()]);
         const accepted = this.ack(id, {status: 'accepted'});
         const transitioning = this.stateMessage({phase: 'transitioning'});
         this.resetRuntime();
         this.profile = mode;
+        if (mode === 'cebo') this.startMqtt();
         this.revision++;
         this.lastCommand = id;
         return done([accepted, transitioning, this.stateMessage(), applied()]);
@@ -256,6 +303,7 @@ export class SimulatedNode {
         return done([state, applied({kind: 'sanitizador.rule_removed', rule_id: p.args.rule_id})]);
       }
       case 'cebo.start': {
+        if (!this.provisioning.configured) return fail('invalid_state');
         if (this.ceboOn) return done([applied()]);
         this.ceboOn = true; this.revision++; this.lastCommand = id;
         return done([this.stateMessage(), applied()]);
@@ -271,6 +319,12 @@ export class SimulatedNode {
         this.revision++; this.lastCommand = id;
         return done([this.stateMessage(), applied()]);
       }
+      case 'cebo.retry_mqtt':
+        if (!this.provisioning.configured) return fail('invalid_state');
+        this.startMqtt();
+        this.revision++;
+        this.lastCommand = id;
+        return done([this.stateMessage(), applied()]);
       case 'cebo.stats':
         return done([applied({kind: 'cebo.stats', interval_ms: 2000, values: this.ceboValues()})]);
       default:
@@ -279,6 +333,7 @@ export class SimulatedNode {
   }
 
   private resetRuntime(): void {
+    this.setLinks({...this.links, wifi: 'disconnected', mqtt: 'disconnected'});
     this.upstream = 'disconnected'; this.auditStatus = 'idle'; this.auditJobId = null;
     this.pendingAudit = null; this.lastAudit = null; this.gateway = 'stopped';
     this.onTicks = 0; this.dnsQueries = 0; this.dnsBlocked = 0; this.dnsCacheHits = 0;
@@ -415,7 +470,11 @@ export class SimulatedNode {
   }
   private statePayload(over: {phase?: Phase}): V2StatePayload {
     const base = {
-      phase: over.phase ?? 'ready', revision: this.revision, last_command_id: this.lastCommand,
+      phase: over.phase ?? (this.profile === 'idle' ? 'idle' : 'ready'),
+      revision: this.revision, last_command_id: this.lastCommand,
+      connectivity_configured: this.provisioning.configured,
+      mqtt_discovery: this.provisioning.configured && this.provisioning.mqttMode !== 'automatic'
+        ? 'manual' as const : this.discovery,
       peripherals: {oled: false, button: false}, capabilities: CAPABILITIES, error: null,
     };
     if (this.profile === 'idle') {

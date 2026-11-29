@@ -1,10 +1,15 @@
 #include "fake_runtime.h"
 #include "Arduino.h"
+#include "driver/uart.h"
+#include "esp_heap_caps.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "wolfMQTT.h"
 #include <algorithm>
 #include <arpa/inet.h>
 #include <cassert>
+#include <cstdlib>
+#include <condition_variable>
 #include <fstream>
 FakeState server;
 std::vector<std::thread> workers;
@@ -22,7 +27,15 @@ struct FakeQueue {
   std::deque<std::vector<unsigned char>> items;
   size_t count, size;
 };
-QueueHandle_t xQueueCreate(unsigned count, unsigned size) {
+void *heap_caps_malloc(size_t size, uint32_t caps) {
+  assert(caps == (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  return server.fail_buffers ? nullptr : std::malloc(size);
+}
+void heap_caps_free(void *p) { std::free(p); }
+QueueHandle_t xQueueCreateWithCaps(unsigned count, unsigned size, unsigned caps) {
+  assert(count == 14 && caps == (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (server.fail_queue)
+    return nullptr;
   auto *q = new FakeQueue;
   q->count = count;
   q->size = size;
@@ -49,22 +62,80 @@ void xQueueReset(QueueHandle_t q) {
   q->items.clear();
 }
 void vQueueDelete(QueueHandle_t q) { delete q; }
-int xTaskCreate(void (*fn)(void *), const char *, unsigned stack, void *ctx,
-                unsigned, void *) {
-  assert(stack == 8192);
-  workers.emplace_back([=] { fn(ctx); });
+namespace {
+std::mutex task_lock;
+std::condition_variable task_cv;
+bool notified = false, waiting = false, worker_shutdown = false;
+struct EndWorker {};
+}
+TaskHandle_t xTaskCreateStatic(void (*fn)(void *), const char *, unsigned size,
+                               void *ctx, unsigned, StackType_t *stack, StaticTask_t *control) {
+  assert(size == 8192 && stack && control);
+  assert(reinterpret_cast<uintptr_t>(stack) % portBYTE_ALIGNMENT == 0);
+  if (server.task_result != pdPASS)
+    return nullptr;
+  assert(workers.empty()); // One task across every stop/reconnect.
+  workers.emplace_back([=] { try { fn(ctx); } catch (EndWorker &) {} });
+  return control;
+}
+void xTaskNotifyGive(TaskHandle_t handle) {
+  assert(handle);
+  std::lock_guard<std::mutex> lock(task_lock);
+  notified = true;
+  task_cv.notify_all();
+}
+unsigned ulTaskNotifyTake(int clear, unsigned timeout) {
+  assert(clear == pdTRUE && timeout == portMAX_DELAY);
+  std::unique_lock<std::mutex> lock(task_lock);
+  waiting = true;
+  task_cv.notify_all();
+  task_cv.wait(lock, [] { return notified || worker_shutdown; });
+  if (worker_shutdown) throw EndWorker{};
+  notified = waiting = false;
   return 1;
 }
-void vTaskDelete(void *) {}
-void join_workers() {
-  for (auto &t : workers)
-    if (t.joinable())
-      t.join();
-  workers.clear();
+void wait_worker_idle() {
+  if (workers.empty()) return;
+  std::unique_lock<std::mutex> lock(task_lock);
+  task_cv.wait(lock, [] { return waiting && !notified; });
+}
+void shutdown_worker() {
+  {
+    std::lock_guard<std::mutex> lock(task_lock);
+    worker_shutdown = true;
+    task_cv.notify_all();
+  }
+  for (auto &t : workers) t.join();
 }
 void reset_peer() {
   server.incoming.clear(); server.sent.clear(); server.closes = 0;
   server.entered = false; server.actual_ip.clear(); server.fail_connect = false;
+  server.diagnostics.clear();
+  server.fail_buffers = false;
+  server.fail_queue = server.fail_dns = server.no_dns_memory = server.no_connack = false;
+  server.task_result = pdPASS;
+  server.init_result = MQTT_CODE_SUCCESS;
+  server.suback_code = 1;
+}
+extern "C" int __real_MqttClient_Init(MqttClient *, MqttNet *, MqttMsgCb,
+                                      byte *, int, byte *, int, int);
+extern "C" int __wrap_MqttClient_Init(MqttClient *client, MqttNet *net,
+                                      MqttMsgCb cb, byte *tx, int tx_len,
+                                      byte *rx, int rx_len, int timeout) {
+  if (server.init_result != MQTT_CODE_SUCCESS)
+    return server.init_result;
+  return __real_MqttClient_Init(client, net, cb, tx, tx_len, rx, rx_len, timeout);
+}
+bool uart_is_driver_installed(int port) { return port == UART_NUM_0; }
+int uart_write_bytes(int port, const void *data, size_t size) {
+  assert(port == UART_NUM_0);
+  std::lock_guard<std::mutex> lock(server.lock);
+  server.diagnostics.emplace_back(static_cast<const char *>(data), size);
+  return size;
+}
+size_t heap_caps_get_largest_free_block(uint32_t caps) {
+  assert(caps == (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  return 12345;
 }
 void NetworkClient::setTimeout(unsigned s) { assert(s == 1); }
 int NetworkClient::connect(IPAddress ip, uint16_t port, int32_t timeout) {
@@ -100,10 +171,10 @@ size_t NetworkClient::write(const uint8_t *p, size_t n) {
   size_t pos = 1;
   while (p[pos++] & 128) {
   };
-  if (type == 1)
+  if (type == 1 && !server.no_connack)
     append({0x20, 3, 0, 0, 0});
   if (type == 8) {
-    append({0x90, 4, p[pos], p[pos + 1], 0, 1});
+    append({0x90, 4, p[pos], p[pos + 1], 0, server.suback_code});
     if (server.inject_retained)
       append(server.retained_packet);
   }
