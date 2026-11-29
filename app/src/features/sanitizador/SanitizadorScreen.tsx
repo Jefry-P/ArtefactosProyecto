@@ -84,7 +84,7 @@ export default function SanitizadorScreen(){
     <div className="card-actions"><button aria-busy={starting} disabled={!idle||mod.upstream!=='connected'||mod.gateway_status!=='stopped'} onClick={()=>void run({operation:'sanitizador.gateway_start',args:{}})}>Iniciar pasarela</button><button className="subtle" aria-busy={actionBusy('sanitizador.gateway_stop')} disabled={!idle||mod.gateway_status==='stopped'} onClick={()=>void run({operation:'sanitizador.gateway_stop',args:{}})}>Detener pasarela</button></div>
    </section>
    <section className="card"><p className="eyebrow">COMPROBACIONES A LA RED EXTERNA</p><h2>Auditoría</h2>
-    <form onSubmit={e=>void startAudit(e)}><fieldset disabled={!idle||mod.upstream!=='connected'||mod.audit_status==='running'}>
+    <form onSubmit={e=>void startAudit(e)}><fieldset disabled={!idle||mod.audit_status==='running'}>
      <Field label="Nombre DNS a resolver"><input required name="dns_name" defaultValue="example.com"/></Field>
      <Field label="URL HTTPS a verificar"><input required name="https_url" type="url" defaultValue="https://example.com/"/></Field>
      <Field label="URL para detectar portal cautivo"><input required name="portal_url" type="url" defaultValue="http://connectivitycheck.gstatic.com/generate_204"/></Field>
