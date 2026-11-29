@@ -20,6 +20,7 @@ export function eventSummary(event:NodeEvent):string {
   case 'escudo.detection':return `Indicio ${p.details.detector} · ${p.details.bssid} · canal ${p.details.channel} · ${p.details.evidence.join(', ')}`;
   case 'escudo.coverage':return `Cobertura: ${p.details.pause_reason} · ${p.details.duration_ms} ms`;
   case 'cebo.interaction':return `${p.details.protocol} · ${p.details.source_ipv4}:${p.details.source_port} · ${p.details.interaction}`;
+  case 'sanitizador.dns':return `DNS ${p.details.domain} · cliente ${p.details.client_ipv4} · ${p.details.outcome} · motivo: ${p.details.reason}`;
   case 'sanitizador.audit':return `Auditoría ${p.details.job_id} · ${p.details.connectivity}`;
   case 'system.status':return `${p.details.resource}: ${p.details.status_code}`;
   default:return p.code??'Evento del nodo';
