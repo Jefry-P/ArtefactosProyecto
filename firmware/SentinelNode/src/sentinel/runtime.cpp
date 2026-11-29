@@ -20,6 +20,7 @@
 #include "include/oled_view.h"
 #include "include/protocol_v2.h"
 #include "include/sentinel.h"
+#include "include/tls_memory.h"
 #include "include/wire.h"
 #include "nvs.h"
 #include "runtime_storage.h"
@@ -1100,6 +1101,10 @@ void start() {
     ESP_LOGE("sentinel", "resource_error: BLE initialization failed");
   }
   report_memory("after_ble");
+  // TLS (auditoría/DoH del Sanitizador) reserva en PSRAM desde aquí; el
+  // arranque de BLE ya ocurrió con el asignador original.
+  if (!configure_tls_memory())
+    ESP_LOGE("sentinel", "resource_error: TLS allocator unchanged");
   event("system.booted");
   if (xTaskCreate(supervisor, "supervisor", 24576, nullptr, 5, nullptr) != pdPASS) {
     runtime.healthy = false;

@@ -421,6 +421,7 @@
           "portal_redirect",
           "portal_content_mismatch",
           "portal_unreachable",
+          "portal_clear",
           "no_upstream",
           "not_run"
         ]
