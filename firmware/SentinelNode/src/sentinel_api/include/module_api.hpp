@@ -54,6 +54,7 @@ struct RadioEvent {
     ApClientConnected,
     ApClientDisconnected
   } kind;
+  char upstream_ssid[33] = {}; // Associated STA in GotIp; never published.
   uint32_t generation = 0; // capture epoch; zero is closed
   uint32_t scan_status = 0;
   uint16_t scan_count = 0;
@@ -99,6 +100,8 @@ public:
 class ModuleContext {
 public:
   virtual ~ModuleContext() = default;
+  virtual uint32_t utc_revision() const { return 0; } // zero until authorized set_time this boot
+  bool utc_confirmed() const { return utc_revision() != 0; }
   virtual uint64_t now_ms() const = 0;
   virtual ModuleResources &resources() = 0;
   // Copy/validate before returning; no flash or transport writes on this call.

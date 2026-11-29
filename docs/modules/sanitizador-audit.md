@@ -35,7 +35,7 @@ Timeout por prueba: 5 s. Espera de conexión STA antes de auditar: 15 s.
 | HTTPS | TLS válido y HTTP 4xx/5xx | warning | https_valid |
 | HTTPS | Cadena, nombre o fecha inválidos | failed | tls_invalid |
 | HTTPS | Timeout o conexión rechazada | failed | https_timeout |
-| HTTPS | Reloj sin hora válida (< 2025-01-01) | inconclusive | not_run |
+| HTTPS | UTC sin confirmar en este arranque o anterior a 2025-01-01 | inconclusive | not_run |
 | HTTPS/Portal | Sin memoria para preparar TLS (`-0x7F00`) | inconclusive | not_run (+ `system.status` resource_error) |
 | Portal | 204, o 2xx sin cuerpo | ok | portal_clear |
 | Portal | 3xx (redirección no seguida) | warning | portal_redirect |
@@ -59,7 +59,7 @@ El SDK precompilado del core 3.3.12 reserva la memoria de mbedTLS en RAM interna
 
 ## Capacidad publicada
 
-El módulo publica `capabilities.sanitizador=true`: el modo y sus órdenes están disponibles (la app habilita el modo y `sanitizador.*`). No anuncia protección: `gateway_status` sigue `stopped`, los servicios `unavailable` y `gateway_*` responde `not_implemented` hasta el encargo B.
+El módulo publica `capabilities.sanitizador=true`: el modo y sus órdenes están disponibles (la app habilita el modo y `sanitizador.*`). Al entrar, la pasarela permanece detenida. La protección requiere los tres resultados favorables sobre la asociación actual y los servicios operativos de la [pasarela integrada](sanitizador-doh.md).
 
 ## Reloj
 
