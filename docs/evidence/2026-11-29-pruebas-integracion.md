@@ -99,3 +99,12 @@ La ausencia de alertas no certifica seguridad ni valida por sí sola los cuatro 
 - Integración final y alertas OLED: coordinar evidencia con P1.
 
 No se incluyen contraseñas, tokens ni claves de servicio.
+
+## Actualización — corte y recuperación MQTT con S21
+
+- Al detener Mosquitto, MQTT en nodo pasó automáticamente a error; HTTP/Telnet continuaron reportados en ejecución y BLE conectado.
+- HTTP respondió durante el corte, tras corregir la conexión de la PC a la LAN doméstica. El timeout inicial ocurrió con la PC en otra red.
+- Broker restaurado y anunciador disponible: MQTT en nodo volvió a connected sin reiniciar placa ni Cebo. Durante los reintentos apareció resource_error; su causa no quedó determinada.
+- HTTP respondió después de recuperar MQTT. La app mostró eventos reales de la laptop a las 19:46:28 y 19:56:40.
+- Resultado: PASS de caída detectada, continuidad HTTP y reconexión observada. BLE permaneció conectado, por lo que esta evidencia no demuestra por sí sola entrega o replay exclusivamente por MQTT.
+- Incidencia adicional: el S10 dejó de encontrar Sentinel por BLE; el S21 sí conectó. Causa y recuperación del S10 pendientes.
