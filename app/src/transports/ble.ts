@@ -5,6 +5,7 @@ import {
   type AnyMessage, type AnyMetadata,
 } from '@sentinel/contracts';
 import type {Transport, TransportSink, TransportStatus} from './types';
+import {isOrphanFragment} from './fragments';
 
 type BleBridge = Pick<typeof BluetoothLe, 'initialize' | 'isEnabled' | 'requestEnable' | 'requestDevice' |
   'addListener' | 'connect' | 'isBonded' | 'createBond' | 'startNotifications' | 'read' | 'write' | 'disconnect'>;
@@ -123,11 +124,14 @@ export class BleTransport implements Transport {
   private receive(session: BleSession, nodeId: string, value: string | DataView | undefined) {
     let message: AnyMessage;
     try {
+      const packet = bytes(value);
+      // Tail of a transfer whose start this session never saw: nothing to decode, nothing to report.
+      if (isOrphanFragment(packet, session.assemblyTimer !== undefined)) return;
       session.assemblyTimer ??= setTimeout(() => {
         this.resetAssembly(session);
         this.sink.bleNotification('incomplete');
       }, TRANSFER_TIMEOUT);
-      const complete = session.assembler.push(bytes(value), performance.now());
+      const complete = session.assembler.push(packet, performance.now());
       if (!complete) return;
       this.resetAssembly(session);
       message = decodeAnyMessage(complete);
@@ -136,6 +140,7 @@ export class BleTransport implements Transport {
       this.resetAssembly(session);
       this.sink.bleNotification('invalid');
       return;
+
     }
     this.sink.bleNotification(null);
     this.sink.message(message, 'ble', false);

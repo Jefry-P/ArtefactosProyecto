@@ -12,6 +12,10 @@ import {PaginatedTable} from './Pagination';
 import {ble,connectBle,controller,disconnectAll,loadHistory} from './controller';
 import {liveSnapshot,runCommand,useAction} from './actions';
 import ProvisioningDialog from './features/cebo/ProvisioningDialog';
+import AlertsPanel from './features/notifications/AlertsPanel';
+import SystemAlertsControl from './features/notifications/SystemAlertsControl';
+import {systemAlerts} from './features/notifications/instance';
+import {alertStore,attachAlerts} from './features/notifications/alerts';
 type Provisioning = {
  activate:boolean;
  manual:boolean;
@@ -35,6 +39,17 @@ export default function App(){
  const generalTab=useRef<HTMLButtonElement>(null);
  const ceboTab=useRef<HTMLButtonElement>(null);
  const lastButtonMessage=useRef<string|null>(null);
+ useEffect(()=>attachAlerts(l=>controller.observeLiveEvents(l),alertStore,alert=>void systemAlerts.deliver(alert)),[]);
+ const [historyReset,setHistoryReset]=useState(false);
+ useEffect(()=>controller.observeHistoryReset(()=>setHistoryReset(true)),[]);
+ useEffect(()=>{const back=()=>{if(document.visibilityState==='visible')void controller.resume();};document.addEventListener('visibilitychange',back);return()=>document.removeEventListener('visibilitychange',back);},[]);
+ useEffect(()=>{void systemAlerts.refresh();const back=()=>{if(document.visibilityState==='visible')void systemAlerts.refresh();};document.addEventListener('visibilitychange',back);return()=>document.removeEventListener('visibilitychange',back);},[]);
+ const navRef=useRef<HTMLElement>(null);const [ceboOpens,setCeboOpens]=useState(0);
+ // Opening Cebo from an alert or a notification also brings the start of the module into view,
+ // even when Cebo was already selected and the page was scrolled down.
+ const openCebo=()=>{setSection('cebo');setCeboOpens(n=>n+1);};
+ useEffect(()=>{if(ceboOpens>0)navRef.current?.scrollIntoView({block:'start'});},[ceboOpens]);
+ useEffect(()=>systemAlerts.notifier.onTap?.(()=>openCebo()),[]);
  const snapshot=state.snapshot;
  const payload=snapshot?.payload;
  const live=liveSnapshot(state);
@@ -62,13 +77,16 @@ export default function App(){
  return <div className="app-shell">
   <header className="topbar"><a href="#" className="brand"><img className="brand-mark" src={`${import.meta.env.BASE_URL}sentinel-node-mark.png`} alt="" width={37} height={42}/><span>Sentinel <b>Node</b><small>Protocolo {state.metadata?.version??snapshot?.version??'v1 / v2'}</small></span></a><span className={'connection-tag '+(connected?'active':'')}><i/>{connected?'Canal conectado':'Sin conexión'}</span></header>
   <main>
+   <AlertsPanel onOpenCebo={openCebo}/>
+   <SystemAlertsControl/>
    <div className="intro"><div><p className="eyebrow">LABORATORIO / CONTROL LOCAL</p><h1>Estado del nodo</h1><p>Conecta un nodo autorizado para consultar su estado y controlar sus perfiles de recursos.</p></div><button className="subtle" disabled={!connected||!!busy} aria-busy={busy==='disconnect'} onClick={()=>void run('disconnect',disconnectAll)}>Desconectar sesión</button></div>
    {demoMode&&<div className="notice" role="status"><strong>Modo demostración.</strong> Esta compilación usa un nodo simulado dentro de la app. Ningún dato proviene de un ESP32 real.</div>}
    {state.error&&<div className="error-banner" role="alert"><div><strong>No se completó la operación</strong><p>{state.error}</p></div><button className="subtle" onClick={()=>state.setError(null)} aria-label="Cerrar error">×</button></div>}
    {state.links.ble==='connected'&&state.bleNotification&&<div className="notice" role="status">
     {state.bleNotification==='invalid'?'Se descartó una notificación Bluetooth inválida.':'Una notificación Bluetooth quedó incompleta.'} La sesión Bluetooth sigue conectada.
    </div>}
-   <nav className="module-nav" aria-label="Secciones de módulos"><button ref={generalTab} className={section==='overview'?'selected':''} aria-pressed={section==='overview'} onClick={()=>setSection('overview')}>General</button>{(Object.keys(moduleLabels) as Exclude<Profile,'idle'>[]).map(profile=><button key={profile} aria-pressed={section===profile} ref={profile==='cebo'?ceboTab:undefined} disabled={snapshot?.version!==2||!modeAvailable(snapshot,profile)} onClick={event=>{setSection(profile);if(profile==='cebo')openProvisioning(true,event.currentTarget);}}>{moduleLabels[profile]}{snapshot?.version!==2||!modeAvailable(snapshot,profile)?' · No disponible':''}</button>)}</nav>
+   <nav ref={navRef} className="module-nav" aria-label="Secciones de módulos"><button ref={generalTab} className={section==='overview'?'selected':''} aria-pressed={section==='overview'} onClick={()=>setSection('overview')}>General</button>{(Object.keys(moduleLabels) as Exclude<Profile,'idle'>[]).map(profile=><button key={profile} aria-pressed={section===profile} ref={profile==='cebo'?ceboTab:undefined} disabled={snapshot?.version!==2||!modeAvailable(snapshot,profile)} onClick={event=>{setSection(profile);if(profile==='cebo')openProvisioning(true,event.currentTarget);}}>{moduleLabels[profile]}{snapshot?.version!==2||!modeAvailable(snapshot,profile)?' · No disponible':''}</button>)}</nav>
+
    {section==='escudo'&&<EscudoScreen/>}
    {section==='sanitizador'&&<SanitizadorScreen/>}
    {section==='cebo'&&<CeboScreen onProvision={(opener,manual)=>openProvisioning(true,opener,manual)}/>}
@@ -116,7 +134,7 @@ export default function App(){
      {command=><tr key={command.id}><td>{command.operation}<small>{command.id}</small></td><td>{command.expectedRevision}</td><td><span className={'badge '+(command.status==='applied'?'good':command.status==='rejected'?'warning':'')}>{command.status}</span></td><td>{command.error??'—'}</td></tr>}
     </PaginatedTable>:<p className="muted empty-line">No se han enviado órdenes en esta sesión.</p>}
    </section>
-   <section className="card"><div className="section-top"><div><p className="eyebrow">REGISTRO LOCAL / MÁXIMO 256 POR NODO</p><h2>Historial de eventos</h2></div><button className="subtle" disabled={!!busy||!canCommand} aria-busy={busy==='history'} onClick={()=>void run('history',signal=>runCommand({operation:'read_events',args:{after_cursor:nodeStore.getState().cursor,limit:8}},{signal}))}>Recuperar por cursor</button></div><p className="muted">Cursor de página confirmado: {state.cursor}. Los eventos repetidos se deduplican; recibir datos en vivo no adelanta este cursor.</p>{state.gap&&<p className="notice" role="status">Discontinuidad reportada: el nodo conserva el rango {state.gap.retained_from}–{state.gap.retained_to}. Hay registros sobrescritos o huecos del registro del dispositivo.</p>}
+   <section className="card"><div className="section-top"><div><p className="eyebrow">REGISTRO LOCAL / MÁXIMO 256 POR NODO</p><h2>Historial de eventos</h2></div><button className="subtle" disabled={!!busy||!canCommand} aria-busy={busy==='history'} onClick={()=>void run('history',signal=>runCommand({operation:'read_events',args:{after_cursor:nodeStore.getState().cursor,limit:8}},{signal}))}>Recuperar por cursor</button></div><p className="muted">Cursor de página confirmado: {state.cursor}. Los eventos repetidos se deduplican; recibir datos en vivo no adelanta este cursor.</p>{historyReset&&<p className="notice" role="status">El historial del nodo se reinició (por ejemplo, tras reinstalar por USB). El historial anterior quedó archivado en este teléfono y no se mezcla con los eventos actuales.</p>}{state.gap&&<p className="notice" role="status">Discontinuidad reportada: el nodo conserva el rango {state.gap.retained_from}–{state.gap.retained_to}. Hay registros sobrescritos o huecos del registro del dispositivo.</p>}
     {state.events.length?<PaginatedTable key={state.deviceId} label="Historial de eventos" rows={state.events}
       headers={['Cursor / evento','Perfil','Hora / calidad','Diagnóstico']}>
      {event=><tr key={event.message_id}><td>#{event.payload.journal_seq} {event.payload.name}<small>{event.message_id}</small></td><td>{event.payload.profile}<small>{event.version===2?(event.payload.origin==='simulated'?'Simulado':'Real'):'Origen no informado (v1)'}</small></td><td>{event.timestamp?new Date(event.timestamp).toLocaleString():`Uptime ${(event.uptime_ms/1000).toFixed(1)} s`}<small>{event.time_quality} · {event.boot_id}</small></td><td>{eventSummary(event)}</td></tr>}

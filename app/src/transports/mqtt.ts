@@ -34,8 +34,12 @@ export class MqttTransport implements Transport {
     this.sink.message(message,'mqtt',packet.retain);
    }catch{this.sink.error('MQTT: mensaje, versión o topic incorrectos; se descartó la entrada.');}
   });
+  let established=false;
   client.on('close',()=>{
-   if(this.client===client)this.sink.status('mqtt','disconnected');
+   if(this.client!==client)return;
+   this.sink.status('mqtt','disconnected');
+   // Unexpected loss after a working session: say so, otherwise the screen just shows an old state.
+   if(established){established=false;this.sink.error('MQTT: se perdió la conexión con el broker; el estado mostrado es antiguo. Vuelve a conectar MQTT.');}
   });
   client.on('error',()=>{if(this.client===client)this.sink.error('MQTT: verifica IP del PC, red, puerto y firewall local.');});
   await new Promise<void>((resolve,reject)=>{
@@ -53,7 +57,7 @@ export class MqttTransport implements Transport {
     client.subscribe(([1,2] as const).flatMap(v=>kinds.map(kind=>mqttTopic(v,deviceId,kind))),{qos:1},(error,granted)=>{
      if(error||!granted||!granted.some(g=>g.qos!==128&&g.topic.endsWith('/state'))||this.client!==client){fail();return;}
      if(finished)return;finished=true;clearTimeout(timeout);client.removeListener('error',fail);client.removeListener('close',fail);
-     this.sink.status('mqtt','connected');resolve();
+     established=true;this.sink.status('mqtt','connected');resolve();
     });
    });
   });

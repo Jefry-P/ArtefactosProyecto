@@ -20,7 +20,7 @@ const serviceLabels={stopped:'Detenido',starting:'Iniciando',running:'En ejecuci
 const checkLabels:Record<V2AuditCheck['status'],string>={ok:'Correcta',warning:'Advertencia',failed:'Fallida',inconclusive:'No concluyente'};
 const connectivityLabels={online:'En línea',limited:'Limitada',offline:'Sin conexión',unknown:'Desconocida'};
 const rssiReasons={not_available:'No disponible',not_associated:'No asociado',driver_unsupported:'No compatible con el controlador'};
-const evidenceLabels:Record<V2AuditEvidence[number],string>={dns_answer:'Respuesta DNS recibida',dns_timeout:'DNS sin respuesta a tiempo',dns_mismatch:'Respuesta DNS distinta a la esperada',https_valid:'Certificado HTTPS válido',tls_invalid:'Certificado HTTPS no válido',https_timeout:'HTTPS sin respuesta a tiempo',portal_redirect:'Redirección típica de portal cautivo',portal_content_mismatch:'Contenido distinto al esperado',portal_unreachable:'Portal no alcanzable',portal_clear:'Sin indicios de portal cautivo',no_upstream:'Sin red externa',not_run:'No se ejecutó'};
+const evidenceLabels:Record<V2AuditEvidence[number],string>={dns_answer:'Respuesta DNS recibida',dns_timeout:'DNS sin respuesta a tiempo',dns_mismatch:'Respuesta DNS distinta a la esperada',https_valid:'Certificado HTTPS válido',tls_invalid:'Certificado HTTPS no válido',https_timeout:'HTTPS sin respuesta a tiempo',portal_redirect:'Redirección típica de portal cautivo',portal_content_mismatch:'Contenido distinto al esperado',portal_clear:"Sin indicios de portal cautivo en esta prueba",portal_unreachable:'Portal no alcanzable',no_upstream:'Sin red externa',not_run:'No se ejecutó'};
 const service=(s:V2ServiceState)=>s.available?serviceLabels[s.status]:'No disponible';
 function Field({label,children}:{label:string;children:ReactNode}){return <label className="field"><span>{label}</span>{children}</label>;}
 function Origin({origin}:{origin:'real'|'simulated'|null}){
@@ -84,7 +84,7 @@ export default function SanitizadorScreen(){
     <div className="card-actions"><button aria-busy={starting} disabled={!idle||mod.upstream!=='connected'||mod.gateway_status!=='stopped'} onClick={()=>void run({operation:'sanitizador.gateway_start',args:{}})}>Iniciar pasarela</button><button className="subtle" aria-busy={actionBusy('sanitizador.gateway_stop')} disabled={!idle||mod.gateway_status==='stopped'} onClick={()=>void run({operation:'sanitizador.gateway_stop',args:{}})}>Detener pasarela</button></div>
    </section>
    <section className="card"><p className="eyebrow">COMPROBACIONES A LA RED EXTERNA</p><h2>Auditoría</h2>
-    <form onSubmit={e=>void startAudit(e)}><fieldset disabled={!idle||mod.upstream!=='connected'||mod.audit_status==='running'}>
+    <form onSubmit={e=>void startAudit(e)}><fieldset disabled={!idle||mod.audit_status==='running'}>
      <Field label="Nombre DNS a resolver"><input required name="dns_name" defaultValue="example.com"/></Field>
      <Field label="URL HTTPS a verificar"><input required name="https_url" type="url" defaultValue="https://example.com/"/></Field>
      <Field label="URL para detectar portal cautivo"><input required name="portal_url" type="url" defaultValue="http://connectivitycheck.gstatic.com/generate_204"/></Field>
