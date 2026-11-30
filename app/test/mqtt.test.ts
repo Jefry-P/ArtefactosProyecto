@@ -43,7 +43,7 @@ test('MQTT subscribes both versions, matches exact topics and rejects retained A
 test('v1-only subscriptions remain usable and denied subscriptions report failure',async()=>{
  const legacy=setup(true);await legacy.transport.connect({...settings});
  assert.ok(legacy.statuses.includes('connected'));await legacy.transport.disconnect();
- const denied=setup(false,true);await assert.rejects(()=>denied.transport.connect({...settings}));
+ const denied=setup(false,true);await assert.rejects(()=>denied.transport.connect({...settings}),/suscripción a los datos del nodo/);
  assert.equal(denied.client.options.password,undefined);assert.equal(denied.client.options.username,undefined);
  assert.equal(denied.statuses.at(-1),'error');
 });

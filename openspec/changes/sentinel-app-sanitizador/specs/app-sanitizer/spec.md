@@ -32,3 +32,10 @@ La app SHALL administrar reglas DNS y mostrar bloqueos y límites IPv4 sin conse
 
 - **WHEN** se añade bloqueo y una excepción y se limpia la pantalla
 - **THEN** ambas reglas se reflejan y no quedan claves persistidas
+
+#### Scenario: Configuración inicial por formularios BLE
+
+- **WHEN** el usuario configura AP y DoH con BLE vigente y pasarela detenida
+- **THEN** la app valida campos, muestra espera y solo confirma guardado tras aplicación correlacionada por el nodo
+- **AND** muestra rechazo o interrupción sin anunciar éxito, limpia la contraseña del AP y no completa campos con valores anteriores desconocidos
+- **AND** explica los controles deshabilitados y diferencia guardar de iniciar/probar la pasarela

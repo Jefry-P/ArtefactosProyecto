@@ -41,3 +41,9 @@ La app SHALL mostrar alertas internas y estado autenticado de canales externos d
 
 - **WHEN** un canal externo falla y otro acepta una alerta
 - **THEN** la pantalla muestra ambos estados y el incidente sigue accesible
+
+#### Scenario: Conexión MQTT explícita del teléfono
+
+- **WHEN** el usuario introduce el WebSocket del broker para el nodo seleccionado
+- **THEN** la app permite conectar, desconectar y reintentar reutilizando su transporte MQTT
+- **AND** distingue su enlace del MQTT reportado por el nodo y no presenta la conexión al broker como prueba de recepción de datos del nodo

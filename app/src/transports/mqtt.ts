@@ -22,7 +22,16 @@ export class MqttTransport implements Transport {
   if(url.protocol!=='ws:'||url.username||url.password||url.search||url.hash||!url.hostname||url.port==='0')throw new Error('Usa ws://IP-DEL-PC:9001/mqtt, sin credenciales, query ni fragmento en URL.');
   if(!/^[A-Za-z0-9._:-]{1,64}$/.test(deviceId))throw new Error('ID de nodo inválido.');
   this.sink.status('mqtt','connecting');this.deviceId=deviceId;
-  const client=this.connectClient(settings.endpoint,{protocolVersion:5,clientId:`app-${crypto.randomUUID()}`,clean:true,properties:{sessionExpiryInterval:0},reconnectPeriod:0,connectTimeout:10000,queueQoSZero:false,resubscribe:false});
+  let stage='apertura WebSocket',closeCode:number|undefined;
+  const browserSocket:Partial<IClientOptions>=typeof window!=='undefined'?{createWebsocket:(address,protocols)=>{
+   const socket=new WebSocket(address,protocols);
+   socket.addEventListener('open',()=>{stage='respuesta MQTT del broker';});
+   socket.addEventListener('close',event=>{closeCode=event.code;});
+   return socket as ReturnType<NonNullable<IClientOptions['createWebsocket']>>;
+  }}:{};
+  let client:MqttClient;
+  try{client=this.connectClient(settings.endpoint,{...browserSocket,protocolVersion:5,clientId:`app-${crypto.randomUUID()}`,clean:true,properties:{sessionExpiryInterval:0},reconnectPeriod:0,connectTimeout:10000,queueQoSZero:false,resubscribe:false});}
+  catch{this.deviceId=undefined;this.sink.status('mqtt','error');throw new Error('MQTT: no se pudo crear el WebSocket en la app.');}
   this.client=client;
   client.on('message',(topic,payload,packet)=>{
    if(this.client!==client)return;
@@ -46,13 +55,15 @@ export class MqttTransport implements Transport {
    let finished=false;
    const fail=()=>{
     if(finished)return;finished=true;clearTimeout(timeout);
+    const diagnostic=`MQTT: fallo en ${stage}${closeCode===undefined?'':` (cierre WebSocket ${closeCode})`}.`;
     client.end(true);
     if(this.client===client){this.client=undefined;this.deviceId=undefined;this.sink.status('mqtt','error');}
-    reject(new Error('MQTT/WS: no se pudo conectar o suscribir. Revisa IP del PC, red y firewall local.'));
+    reject(new Error(diagnostic));
    };
    const timeout=setTimeout(fail,12000);
    client.once('error',fail);client.once('close',fail);
    client.once('connect',()=>{
+    stage='suscripción a los datos del nodo';
     const kinds:TopicKind[]=['state','availability','metrics','events','acks'];
     client.subscribe(([1,2] as const).flatMap(v=>kinds.map(kind=>mqttTopic(v,deviceId,kind))),{qos:1},(error,granted)=>{
      if(error||!granted||!granted.some(g=>g.qos!==128&&g.topic.endsWith('/state'))||this.client!==client){fail();return;}

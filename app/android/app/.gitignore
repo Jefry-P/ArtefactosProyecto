@@ -1,2 +1,5 @@
 /build/*
 !/build/.npmkeep
+
+# Configuración local del proyecto Firebase.
+/google-services.json

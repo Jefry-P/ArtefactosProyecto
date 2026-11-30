@@ -14,3 +14,6 @@
 .san-screen .san-inline{margin:0;padding:0;border:0}
 .san-screen table{min-width:420px}
 @media(max-width:600px){.san-screen .section-top{align-items:flex-start;flex-direction:column}.san-screen .card-actions button{flex:1 1 150px}}
+
+.san-screen textarea{width:100%;box-sizing:border-box;resize:vertical;min-height:180px;font:inherit}
+.san-screen fieldset{min-width:0}

@@ -1,10 +1,10 @@
 import {createStore} from 'zustand/vanilla';
 import type {V2AuditResult,V2Client,V2EventOrigin,V2Rule} from '@sentinel/contracts';
 import type {NodeController} from '../../controller';
-import {ackMatches,type NodeCommand,type NodeEvent} from '../../protocol';
+import {ackMatches,type NodeCommand,type NodeEvent,type NodeState} from '../../protocol';
 
-export type SanitizadorView={clients:V2Client[];clientsNext:string|null;clientsLoaded:boolean;rules:V2Rule[];rulesNext:string|null;rulesLoaded:boolean;audit:V2AuditResult|null};
-const empty:SanitizadorView={clients:[],clientsNext:null,clientsLoaded:false,rules:[],rulesNext:null,rulesLoaded:false,audit:null};
+export type SanitizadorView={clients:V2Client[];clientsNext:string|null;clientsLoaded:boolean;rules:V2Rule[];rulesNext:string|null;rulesLoaded:boolean;audit:V2AuditResult|null;auditBoot:string|null};
+const empty:SanitizadorView={clients:[],clientsNext:null,clientsLoaded:false,rules:[],rulesNext:null,rulesLoaded:false,audit:null,auditBoot:null};
 
 /** Bytes with explicit binary units (1 KiB = 1024 B). */
 export function formatBytes(bytes:number):string{
@@ -41,7 +41,7 @@ function pageAfter(command:NodeCommand|null):string|null|undefined{
  const p=command.payload;
  return p.operation==='sanitizador.clients'||p.operation==='sanitizador.rules.list'?p.args.after:undefined;
 }
-const REFRESH_AFTER=['sanitizador.configure_upstream','sanitizador.gateway_start','sanitizador.gateway_stop','sanitizador.audit'];
+const REFRESH_AFTER=['sanitizador.configure_ap','sanitizador.configure_doh','sanitizador.configure_upstream','sanitizador.gateway_start','sanitizador.gateway_stop','sanitizador.audit'];
 
 // A bounded projection of validated, correlated ACKs. The shared controller owns BLE.
 export function createSanitizadorSession(controller:NodeController){
@@ -83,7 +83,7 @@ export function createSanitizadorSession(controller:NodeController){
    if(result?.kind==='sanitizador.rule_removed'){
     const id=result.rule_id;view.setState(v=>({rules:v.rules.filter(r=>r.rule_id!==id)}));
    }
-   if(result?.kind==='sanitizador.audit'&&result.audit)view.setState({audit:result.audit});
+   if(result?.kind==='sanitizador.audit')view.setState({audit:result.audit,auditBoot:result.audit?m.boot_id:null});
    if(REFRESH_AFTER.includes(cmd.operation)){
     // Queue after receiving the ACK, never await a send inside the receive queue.
     queueMicrotask(()=>{void controller.send({operation:'get_state',args:{}},'ble').catch(()=>{});});
@@ -92,4 +92,15 @@ export function createSanitizadorSession(controller:NodeController){
   return()=>{unsub();off();};
  }
  return {view,start};
+}
+
+/** Only a completed job of the current node and boot is a current result. */
+export function currentAudit(snapshot:NodeState|null,view:Pick<SanitizadorView,'audit'|'auditBoot'>,events:NodeEvent[],live:boolean):{audit:V2AuditResult;origin:V2EventOrigin|null}|null{
+ if(!live||snapshot?.version!==2||snapshot.payload.profile!=='sanitizador')return null;
+ const mod=snapshot.payload.module;
+ if(mod.audit_status!=='complete'||!mod.audit_job_id)return null;
+ if(view.auditBoot===snapshot.boot_id&&view.audit?.job_id===mod.audit_job_id)return {audit:view.audit,origin:null};
+ const rows=auditEvents(events.filter(e=>e.device_id===snapshot.device_id&&e.boot_id===snapshot.boot_id));
+ const row=rows.find(r=>r.audit.job_id===mod.audit_job_id);
+ return row?{audit:row.audit,origin:row.origin}:null;
 }
