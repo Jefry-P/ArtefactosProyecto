@@ -3,7 +3,7 @@
 **Responsable único:** Persona 1 — tú: OpenSpec, contratos, núcleo, Escudo e integración de firmware. **Estado:** implementación y build verificados (4/6 tareas); pruebas físicas 2.1 y 2.2 pendientes. Ver [guía](../modules/escudo-capture.md). **Rama prevista:** `feat/sentinel-escudo-captura`. El nombre de persona se sustituye por el del integrante al repartir; tú eres Persona 1.
 
 
-**Flujo vigente de firmware (2026-11-17):** [Arduino IDE Windows con core oficial ESP32 3.3.12](../firmware.md), sketch único `firmware/SentinelNode/SentinelNode.ino`. El firmware completo tiene build oficial Windows PASS con las dos bibliotecas y configuración local documentadas; el SDK propio queda como antecedente. Las fuentes de módulos están bajo `SentinelNode/src/`; la [API/factories y propiedad de recursos](../development.md#api-de-módulos-de-firmware-persona-1-2-y-3) se conservan. Los artefactos archivados documentan el entorno anterior; sus resultados físicos pendientes no se completan con el port. Sanitizador/Cebo continúan sin servicios implementados y sus flags permanecen en 0 hasta sus entregas reales.
+**Firmware integrado:** el [sketch Arduino](../../firmware/SentinelNode/SentinelNode.ino) registra los tres módulos por defecto. Consultar la [guía de compilación](../firmware.md) y la [evidencia por módulo](../../firmware/EVIDENCE.md).
 
 ## Qué debes entregar
 

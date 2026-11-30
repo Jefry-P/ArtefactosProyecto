@@ -7,11 +7,11 @@
 
 **Política vigente:** [persistencia operativa y carga USB](persistence-policy.md). El estado del build con tabla nueva/configuración persistente se registra en la [verificación vigente](../openspec/changes/sentinel-mvp-standard-persistence/verification.md); los builds anteriores no acreditan estos cambios. Primera carga limpia desde el IDE; reinicios/cortes posteriores deben conservar datos confirmados.
 
-Firmware modular C/C++ para ESP32-S3 N16R8, con FreeRTOS y APIs ESP-IDF disponibles en Arduino. El [sketch](../firmware/SentinelNode/SentinelNode.ino) integra supervisor, BLE, MQTT, periféricos, descubrimiento, captura, cuatro detectores y recuperación del Escudo. Cebo y Sanitizador conservan API y puntos de extensión; sus servicios siguen en sus propios encargos. Ver [contratos v2](../contracts/module-protocol.md) y [conectividad segura](connectivity.md).
+Firmware modular C/C++ para ESP32-S3 N16R8, con FreeRTOS y APIs ESP-IDF disponibles en Arduino. El [sketch](../firmware/SentinelNode/SentinelNode.ino) integra supervisor, BLE, MQTT, periféricos, descubrimiento, captura, cuatro detectores y recuperación del Escudo. El Sanitizador integra auditoría, pasarela IPv4, DNS y DoH. El Cebo integra servicios HTTP/Telnet y publica eventos por MQTT. Ver [contratos v2](../contracts/module-protocol.md) y [conectividad segura](connectivity.md).
 
 **Evidencia anterior a la nueva política:** firmware completo compilado y enlazado con Arduino IDE Windows/core oficial ESP32 **3.3.12**, wolfMQTT2.2.0 y ESP_SSLClient3.1.3. El CLI nativo terminó **exit0**, con **1376726 bytes de imagen** y **160228 bytes de variables globales**; son cifras de enlace, no memoria física medida. Se comprobaron 428 entradas inmutables y 730 depfiles sin SDK Sentinel. Ver [evidencia de dependencias](../openspec/changes/sentinel-arduino-dependencies/verification.md). La compilación del SDK propio queda como antecedente. Subida, arranque, memoria, OLED/botón, BLE, radio e historial físicos siguen pendientes.
 
-**Compilación integrada actual:** core oficial3.3.12, tabla compatible y configuración/objetivo persistentes: CLI nativo Windows **PASS exit0**, programa **1381054/4194304 bytes** y variables globales **160228/327680 bytes**. Son cifras del enlazador. Ver [evidencia actual](../openspec/changes/sentinel-mvp-standard-persistence/verification.md); la comprobación física de placa, BLE y cortes sigue pendiente.
+**Compilación histórica del cambio de persistencia:** core oficial3.3.12, tabla compatible y configuración/objetivo persistentes: CLI nativo Windows **PASS exit0**, programa **1381054/4194304 bytes** y variables globales **160228/327680 bytes**. Son cifras del enlazador. Ver [evidencia actual](../openspec/changes/sentinel-mvp-standard-persistence/verification.md); las comprobaciones físicas posteriores se recogen en la [evidencia integrada](../firmware/EVIDENCE.md).
 
 ## Preparar Arduino IDE
 
@@ -178,7 +178,7 @@ Trazabilidad de pendientes físicos:
 Las casillas que requieren estas comprobaciones permanecen abiertas. La compilación y los tests host acreditan solo lo que ejecutan.
 
 
-Compilación final del 2026-11-09 UTC (2026-11-08 en El Salvador): `pio run -d firmware -e sentinel_s3` **SUCCESS**, 116.29 s, sin errores ni warnings. RAM estática **77368/327680 bytes** (23.6 %); imagen **1183525/4194304 bytes** (28.2 % del límite factory). Son cifras de enlace, no heap libre observado, flash física detectada ni medición de PSRAM. Configuración efectiva verificada: SC-only=1, nivel4, bonds4, legacy/debug keys deshabilitados, validación de fecha TLS habilitada, flash16 MiB y PSRAM octal80 MHz. Informe de entrega: [firmware/EVIDENCE.md](../firmware/EVIDENCE.md).
+Compilación final del 2026-11-09 UTC (2026-11-08 en El Salvador): `pio run -d firmware -e sentinel_s3` **SUCCESS**, 116.29 s, sin errores ni warnings. RAM estática **77368/327680 bytes** (23.6 %); imagen **1183525/4194304 bytes** (28.2 % del límite factory). Son cifras de enlace, no heap libre observado, flash física detectada ni medición de PSRAM. Configuración efectiva verificada: SC-only=1, nivel4, bonds4, legacy/debug keys deshabilitados, validación de fecha TLS habilitada, flash16 MiB y PSRAM octal80 MHz. [Informe histórico de la primera entrega](../firmware/EVIDENCE-foundation.md).
 
 ## Visualización serie temporal P1 sin OLED
 
@@ -186,4 +186,4 @@ En `SentinelConfig.h`, cambiar `SENTINEL_SERIAL_TEST_DISPLAY` de `0` a `1`, comp
 
 Mantener botón 3 s; emparejar Android dentro de la ventana física de 120 s con las seis cifras temporales `[P1 PAIR CODE]`. No guardar consola/capturas con ese código. Se comprueba aceptación del driver UART, no lectura humana; no se reproduce el código automáticamente. El modo conserva SC/MITM/cifrado, no imprime contraseñas ni material de bonds y no cambia NVS/particiones. Con opción `0` no imprime passkey y mantiene el flujo OLED habitual. Volver a `0` y comprobar OLED cuando esté disponible.
 
-La [guía P1](guia-pruebas-persona-1.md) detalla el APK diagnóstico BLE, el checkout aislado y las pruebas pendientes. Su panel es de pruebas; no reemplaza pantallas finales ni acredita radio, ataques u OLED sin evidencia física.
+La [guía P1](guia-pruebas-persona-1.md) detalla la pantalla Escudo del APK, el checkout aislado y las pruebas pendientes. La prueba de pantalla serie y la de lectura de la OLED se registran por separado.

@@ -8,20 +8,9 @@ Sistema modular de seguridad de redes para **ESP32-S3-DevKitC-1 N16R8**, broker 
 
 ## Estado actual
 
-Estado de esta entrega: **2026-11-17**. La base y el Escudo están implementados en firmware; el MVP completo de tres módulos todavía requiere las entregas del equipo y la comprobación física.
+El firmware Arduino registra **Escudo, Sanitizador y Cebo** y arranca en Reposo. En hardware se observó captura pasiva por BLE, navegación y filtrado DNS desde un cliente del Sanitizador, servicios HTTP/Telnet del Cebo y reconexión del nodo al restaurar Mosquitto. La [evidencia del firmware](firmware/EVIDENCE.md) distingue las pruebas host de los resultados físicos y enlaza el acta del equipo.
 
-| Componente | Implementado y comprobado por software | Pendiente |
-| --- | --- | --- |
-| Firmware compartido | Supervisor, gestión de radio, BLE protegido, transporte MQTT anónimo, OLED/botón, contratos v2 y journal persistente. Compilación completa Windows con core oficial. | Arranque, memoria, periféricos, BLE/MQTT y persistencia en la placa real. |
-| Escudo — Persona 1 | Descubrimiento pasivo, selección de objetivo, captura, cuatro detectores y recuperación. Configuración de conectividad y objetivo persistentes. | Pruebas reales de captura/coexistencia, reinicio y corte de alimentación; integración final de los tres modos y alertas recientes en OLED. |
-| Sanitizador — Persona 2 | Contratos, API y encargos preparados. | Auditoría, pasarela/NAT, DNS y DoH; su flag permanece deshabilitado hasta integrar la implementación real. |
-| Cebo — Persona 3 | Contratos, API y encargos preparados. | Servicios HTTP/Telnet, detección, historial y alertas; su flag permanece deshabilitado hasta integrar la implementación real. |
-| Aplicación — Persona 4 | Base Android/web v2: conexión BLE/WS, estado, comandos e historial. | Controles específicos y gráficos de los módulos, pantallas completas y notificaciones push. |
-| Broker e integraciones | Mosquitto MQTT/TCP y WS anónimos, v1/v2 para LAN; sin TLS/cuentas/roles/ACL. | Pruebas con ESP32/teléfono; webhooks y push en sus encargos. |
-
-Subir el firmware y arrancar la app y Docker permite comenzar las pruebas de la base; no completa los módulos ni las pantallas pendientes. **Escudo funciona por BLE y no utiliza MQTT directo ni se asocia a la red observada.** La [pantalla Escudo](docs/modules/app-escudo.md) ya incluye scan, catálogo, objetivo, captura, gráficos, incidentes e historial en el APK normal; su aceptación física sigue pendiente. El panel temporal Diagnóstico P1 fue retirado; las comprobaciones negativas de protocolo permanecen en pruebas de software. Las demás pantallas conservan sus encargos. Sin OLED puede usarse la salida serie temporal (`SENTINEL_SERIAL_TEST_DISPLAY=1`) con el mismo botón y pairing protegido, según la guía P1. La salida serie está desactivada por defecto.
-
-La [verificación integrada](openspec/changes/sentinel-mvp-sin-cuentas/verification.md) y el [informe del build nativo](openspec/changes/sentinel-mvp-standard-persistence/native-build-verification.md) registran compilación Windows PASS, pruebas host con ASan/UBSan y nueve tareas de software completadas. Esto no acredita pruebas físicas ni cierra el MVP completo. Las evidencias y pendientes históricos se conservan en sus respectivos cierres OpenSpec.
+La app Android controla el nodo por BLE. Incluye las vistas de los tres modos y avisos locales con el proceso disponible. En esta entrega faltan los controles para aprovisionar AP y DoH desde una placa limpia, la conexión WS desde la interfaz del APK y la integración de webhooks y push con la app cerrada. Escudo funciona sin broker. Para probar el recorrido de Escudo sin OLED, la [guía P1](docs/guia-pruebas-persona-1.md) explica cómo mostrar el código temporal por serie con el botón físico.
 
 ## Preparar y probar el firmware
 
@@ -53,9 +42,9 @@ npm run build
 npm run dev
 ```
 
-Workspaces npm privados: `app/` y `contracts/`, un solo `package-lock.json`. `firmware/` y `broker/` son independientes; `simulator/` conserva el límite de integración futuro, sin bloquear hardware.
+Workspaces npm privados: `app/` y `contracts/`, un solo `package-lock.json`. `firmware/` y `broker/` son independientes; `simulator/` publica eventos de prueba identificados como simulados.
 
-`npm run dev` abre la app web. El flujo BLE de esta implementación se prueba con la app **Android**; consultar [compilación del APK, permisos y acceso LAN](app/README.md). Para Mosquitto, seguir [preparación y ejecución del broker](broker/README.md): arrancar Compose directamente, sin cuentas. Un teléfono o ESP32 usa la IP LAN del PC sin certificados ni cambios de router; `localhost` en el teléfono no apunta a la computadora. Las pruebas físicas LAN siguen en la integración de Persona 4.
+`npm run dev` abre la app web. El flujo BLE de esta implementación se prueba con la app **Android**; consultar [compilación del APK, permisos y acceso LAN](app/README.md). Para Mosquitto, seguir [preparación y ejecución del broker](broker/README.md): arrancar Compose directamente, sin cuentas. Un teléfono o ESP32 usa la IP LAN del PC sin certificados ni cambios de router; `localhost` en el teléfono no apunta a la computadora. Los resultados físicos están en el [acta de integración](docs/evidence/2026-11-29-pruebas-integracion.md).
 
 ## Documentación y reparto
 

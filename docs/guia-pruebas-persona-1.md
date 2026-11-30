@@ -39,9 +39,8 @@ Guía desde cero para Persona 1, con app v2 y adaptación **sin OLED** en `senti
 | Recuperación | Journal compartido conectado y comprobado por software; coexistencia y pruebas físicas pendientes. |
 | App común v2, de P1 | Admite nodos v1/v2, BLE protegido, estado, modos disponibles, navegación común e historial paginado/deduplicado. Se puede probar con el firmware v2 actual. |
 | Pantalla Escudo | Incluida en el APK normal: scan, catálogo, selección, captura, gráficos, incidentes e historial por BLE. Panel temporal P1 retirado; negativos de protocolo en software. |
-| Pantalla Escudo completa, de P4 | Siguen pendientes catálogo/selección, controles de captura, gráficos y detalle de incidentes. La navegación común no los implementa. |
-| Cebo y Sanitizador | No registrados en los defaults actuales. No se espera que funcionen ni que el botón entre en ellos. |
-| Alertas recientes en OLED e integración de tres modos | Trabajo pendiente de `sentinel-integracion-tres-modos`. La pantalla de estado actual no acredita ese resumen. |
+| Cebo y Sanitizador | Ambos se registran por defecto. La activación depende del estado y el aprovisionamiento del nodo. |
+| Alertas recientes en OLED | La vista está implementada. Para acreditar la lectura de una alerta con el teléfono desconectado hace falta observación física. |
 
 Fuentes locales: [flujo y paquete Arduino](firmware.md), [pines y módulos habilitados](../firmware/SentinelNode/SentinelConfig.h), [app y versiones](../app/README.md), [transporte BLE](../app/src/transports/ble.ts) y [contrato v2](../contracts/module-protocol.md). Algunas guías de la fundación describen la versión inicial: usa las expectativas de esta guía para el firmware actual.
 
@@ -322,7 +321,7 @@ Si falta PSRAM o su tipo no coincide, ESP-IDF puede detenerse antes de la línea
 ### Prueba T02 — Botón externo
 
 1. Pulsar brevemente GPIO4 y soltar: desde Idle debe entrar en Escudo si no hay fallo de recursos.
-2. En la referencia actual solo está registrado Escudo; otro toque corto puede conservar Escudo. No debe inventar Cebo/Sanitizador.
+2. Dar otro toque corto y comprobar en el estado confirmado qué perfil seleccionó el supervisor. El ciclo incluye Escudo, Sanitizador y Cebo.
 3. Mantener pulsado al menos tres segundos y soltar: abre una ventana de emparejamiento de 120 segundos; soltar no debe ejecutar además el toque corto.
 4. El código aparece **durante el intento de emparejamiento**, no necesariamente al abrir la ventana. No confundir esa espera con una pantalla averiada.
 5. RESET permite volver a Idle. El regreso por comando se prueba después con el cliente v2.
@@ -397,13 +396,13 @@ El framing y las lecturas protegidas los realiza la app. No pegar JSON directame
 | **Consultar estado** | Solicita `get_state`; ver su resultado en **Órdenes de esta sesión**. |
 | **Perfiles de recursos** | Botones **Reposo**, **Escudo**, **Sanitizador**, **Cebo**. Solo habilita capacidades disponibles. Aquí se cambia el modo. |
 | Pestaña **Escudo Pasivo** | Abre la sección común; no activa el modo. En Reposo muestra modo detenido; al activar Escudo muestra captura, exploración, objetivo y cobertura reportados. |
-| Sanitizador/Cebo no disponibles | Esperado mientras no estén registrados. No son un error de emparejamiento. |
+| Cebo o Sanitizador no disponible | Comprobar versión cargada, capacidades anunciadas y estado del nodo. Ambos están habilitados en la configuración de entrega. |
 | **Sincronizar hora por BLE** | Envía la referencia UTC del teléfono; comprobar orden aplicada y calidad/hora reportadas. |
 | **Órdenes de esta sesión** | ID, revisión esperada y `sending`, `pending`, `accepted`, `applied` o `rejected`. Las últimas 32; no es historial durable de órdenes. |
 | **Historial de eventos** | IDs, cursor, perfil, hora/calidad, boot, diagnóstico y origen **Real/Simulado**; v1 indica origen no informado. |
 | **Recuperar por cursor** | Solicita páginas desde el cursor confirmado; no permite escribir un cursor arbitrario. |
 
-En esta sesión dejar sin configurar **MQTT sobre WS** y **Conectividad del dispositivo**. Escudo no se asocia a tu AP y no requiere su contraseña, un broker ni aprovisionamiento MQTT. La pestaña **Escudo Pasivo** incorpora scan, catálogo, selección y start/stop en el APK normal; sigue el [recorrido de pantalla](modules/app-escudo.md). Los negativos y reenvíos exactos de esta guía se comprueban en software; no hay un panel para enviarlos desde el APK.
+En esta sesión omitir el aprovisionamiento Wi-Fi/MQTT del Cebo. Escudo no se asocia a tu AP y no requiere su contraseña, un broker ni aprovisionamiento MQTT. La pestaña **Escudo Pasivo** incorpora scan, catálogo, selección y start/stop en el APK normal; sigue el [recorrido de pantalla](modules/app-escudo.md). Los negativos y reenvíos exactos de esta guía se comprueban en software; no hay un panel para enviarlos desde el APK.
 
 **Punto de control C:** la app lee y muestra datos del nodo v2 real. Puedes seguir con T03, T14 y T15. Para T04–T13 usa la pantalla **Escudo Pasivo** y distingue los casos físicos de los ensayos host descritos a continuación.
 
@@ -418,7 +417,7 @@ En esta sesión dejar sin configurar **MQTT sobre WS** y **Conectividad del disp
 5. Abrir la pestaña **Escudo Pasivo**: tras una primera carga limpia sin selección aceptada debe mostrar objetivo sin seleccionar y captura detenida. Si ya hay una selección guardada, debe mostrar la misma tupla SSID/BSSID/canal con captura detenida, sin catálogo recuperado ni exploración automática. Consultar de nuevo **General**: Wi-Fi/MQTT del nodo deben estar desconectados. No se inicia captura al entrar en el modo.
 6. Regresar a **General** y pulsar **Reposo** en perfiles. Esperar `applied`, perfil `idle` y recursos de radio liberados. La pestaña Escudo puede seguir disponible por capacidad; eso no significa que siga activo.
 7. Volver a Escudo y pulsar **Sincronizar hora por BLE**, con el teléfono en hora correcta. Esperar aplicación y comprobar hora/calidad reportada; los eventos antiguos con hora desconocida no se reescriben con una fecha inventada.
-8. Confirmar que Cebo/Sanitizador ausentes figuran no disponibles y no pueden activarse desde los controles normales. Su rechazo `not_implemented` se comprueba en pruebas de software; no se habilitan los servicios desde la app.
+8. Consultar el estado y confirmar que el nodo anuncia los perfiles integrados. Para este recorrido continuar en Escudo.
 
 **Evidencia mínima para la parte real de la tarea 2.1 de app v2:** referencia del firmware y app/APK, teléfono/Android, permisos y pairing usados, mismo `device_id` entre consola y app, `get_state` aplicado y recorrido Reposo → Escudo → Reposo con ID/ACK/revisión/estado observados. Adjuntar también resultados de tests/build/arranque web del paso 5. No cerrar 2.1 solo por instalar o conectar el APK; informar el resultado al coordinador antes de actualizar OpenSpec.
 
@@ -561,7 +560,7 @@ Detalles: [recuperación](modules/escudo-recovery.md). Los resultados del host n
 | Pantallas específicas, LAN anónima, push Android y laboratorio | P4 |
 | Registro final, transiciones, OLED/botón y resumen de alerta reciente | Tú, P1 |
 
-Cuando estén integradas, recorrer Idle → Escudo → Sanitizador → Cebo → Idle; comprobar recursos de cada modo, errores y comandos viejos, canales disponibles, journal y recuperaciones. Probar OLED con ausencia de alertas, nueva alerta y sustitución por otra, origen/tipo/tiempo disponible, funcionamiento sin teléfono y prioridad del emparejamiento. Los campos/señales reales se verifican en la [spec de integración](../openspec/changes/sentinel-integracion-tres-modos/specs/system-integration/spec.md).
+Para comprobar la integración, recorrer Idle → Escudo → Sanitizador → Cebo → Idle; comprobar recursos de cada modo, errores y comandos viejos, canales disponibles, journal y recuperaciones. Probar OLED con ausencia de alertas, nueva alerta y sustitución por otra, origen/tipo/tiempo disponible, funcionamiento sin teléfono y prioridad del emparejamiento. Los campos/señales reales se verifican en la [spec de integración](../openspec/changes/sentinel-integracion-tres-modos/specs/system-integration/spec.md).
 
 Con los componentes actuales no se puede aprobar todavía el recorrido conjunto MQTT/NAT/HTTP/Telnet/push: faltan las entregas de los módulos y sus pantallas. El broker ya admite v1/v2 anónimos, sin ACL o rol notify. P4 verifica la red física y P3 sus consumidores reales; no reimplementan cuentas.
 
@@ -635,7 +634,7 @@ Dependencia o siguiente acción:
 | Scan con cero redes | Comprobar AP de 2.4 GHz, banda, distancia y estado. 5 GHz no es un objetivo del Escudo. |
 | Sin alertas | Primero confirmar captura/cobertura; tráfico benigno o evidencia insuficiente pueden no producir incidentes. |
 | Historial con gap | Registrar pérdida/rango y continuar por cursor; no es motivo para borrar flash. |
-| Cebo/Sanitizador no disponibles | Es la expectativa actual hasta integrar los módulos de tus compañeros. |
+| Cebo o Sanitizador no disponible | Comprobar versión cargada, capacidades anunciadas y estado del nodo. Ambos están habilitados en la configuración de entrega. |
 
 **Primera sesión práctica tras entregar el flujo oficial:** completar pasos 1–13 y T14/T15 del paso 17; el mantenimiento Node/WSL es opcional para firmware. Guardar resultados T01/T02/T03, método de pairing sin passkey, referencia del APK y resultados de software. Después ejecutar las pruebas específicas con la pantalla Escudo y las suites host; el paso 18 espera las entregas del equipo y tu última spec. Actualizar documentación no marca como realizadas las pruebas físicas.
 

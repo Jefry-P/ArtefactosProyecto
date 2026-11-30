@@ -40,9 +40,9 @@ Las opciones son `--broker mqtt://IP:1883`, `--device ID` y `--mqtt-mode manual|
 docker compose -f broker/compose.yaml exec mosquitto mosquitto_sub -t "sentinel/v2/nodes/#" -v -C 6
 ```
 
-### Conectar la app
+### Observar el simulador
 
-En la tarjeta **MQTT sobre WS**: dirección `ws://IP-DEL-PC:9001/mqtt` e ID de nodo `sentinel-demo`. Desde el navegador del mismo PC sirve `ws://localhost:9001/mqtt`; desde el teléfono hay que usar la IP del PC en la red local.
+El suscriptor del paso anterior muestra los mensajes del nodo simulado. El APK utiliza BLE para el control del nodo real. La conexión WebSocket del cliente se comprueba desde las [pruebas de integración de la app](../app/checks/browser-broker.mjs).
 
 ## Límites
 

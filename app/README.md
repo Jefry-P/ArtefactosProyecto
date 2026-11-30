@@ -17,7 +17,7 @@ npm run dev
 Android requiere JDK21 y Android SDK36 con Build Tools36:
 
 ```sh
-export ANDROID_HOME=/home/jefry/Android/Sdk
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 npm run android:sync
 npm run android:assemble

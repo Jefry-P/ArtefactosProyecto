@@ -1,6 +1,6 @@
 # Prueba de sentinel-core-foundation
 
-> Guía de referencia de la fundación; para la entrega actual seguir [pruebas P1](guia-pruebas-persona-1.md). Cebo/servicios y recorrido de tres módulos requieren sus implementaciones reales; no activarlos como si estuvieran entregados.
+> Guía de referencia de la primera entrega. Consultar el [estado de los tres módulos](../firmware/EVIDENCE.md) y las [pruebas P1](guia-pruebas-persona-1.md).
 
 Guía para comprobar la base con ESP32-S3 N16R8, OLED SSD1306, botón y aplicación Android. El usuario autorizó utilizar el teléfono y la placa. También está disponible el SDK Android de Windows en `C:\Users\Jefry\AppData\Local\Android\Sdk` para las comprobaciones del emulador.
 
@@ -45,10 +45,10 @@ Presionar RESET con el monitor abierto. Registrar device ID persistente, boot ID
 ## 5. Probar los controles físicos
 
 1. Pulsar brevemente el botón externo y soltarlo. Desde `idle` debe seleccionar `escudo`.
-2. Volver a pulsar y comprobar rotación solo entre módulos registrados. Actualmente solo Escudo está habilitado; no esperar Cebo/Sanitizador hasta sus entregas.
+2. Volver a pulsar y comprobar rotación solo entre módulos registrados. El firmware de entrega registra Escudo, Sanitizador y Cebo.
 3. Mantener el botón tres segundos y soltarlo. Debe abrir la ventana de emparejamiento durante 120 segundos y conservar el perfil al soltar.
 
-La conexión de Cebo requiere además su implementación real y registro, aprovisionamiento de red y broker. No habilitar un mock para dar por hecha esta prueba.
+Para probar la conexión de Cebo, aprovisionar una red autorizada y un broker alcanzable.
 
 ## 6. Instalar la aplicación Android
 
@@ -79,10 +79,10 @@ Registrar el resultado físico y comprobar la seguridad negociada para cerrar la
 Ejecutar cada acción después de recibir la confirmación de la anterior.
 
 1. Consultar estado.
-2. Seleccionar Reposo y Escudo, comprobando coincidencia con OLED. Probar Cebo/Sanitizador solo al estar implementados y registrados.
+2. Seleccionar Reposo y Escudo, comprobando coincidencia con OLED. Comprobar los demás modos según sus prerrequisitos de red.
 3. Sincronizar hora por BLE.
 4. Comprobar los resultados `applied` y los eventos de sistema.
-5. Revisar capacidades: Escudo ya incorpora captura/detectores en firmware, con pruebas físicas pendientes. HTTP/Telnet, Sanitizador, notificaciones y las pantallas específicas siguen en sus cambios.
+5. Revisar las capacidades anunciadas por el nodo y contrastar los resultados con el [acta física](evidence/2026-11-29-pruebas-integracion.md).
 
 ## 9. Preparar MQTT para el equipo real
 
@@ -90,20 +90,18 @@ Obtener el `device_id` de la placa y la IPv4 de la computadora en la red autoriz
 
 Usar broker anónimo TCP1883/WS9001 con la IP LAN del PC, sin preparar cuentas/CA. Conservar volumen y permitir acceso local si hace falta; ver [broker](../broker/README.md). La base fundación es antecedente y no completa Cebo/Sanitizador.
 
-La app usa endpoint WS e ID del nodo; la provisión BLE del ESP32 solo usa SSID/contraseña Wi-Fi y URI MQTT. No hay roles o cuentas MQTT.
+El cliente WS de integración usa endpoint e ID del nodo; la provisión BLE del ESP32 solo usa SSID/contraseña Wi-Fi y URI MQTT. No hay roles o cuentas MQTT.
 
 ## 10. Aprovisionar y comprobar Cebo
 
-Este recorrido espera el módulo real de P3; actualmente su flag vale 0 y no anuncia servicios. No se puede acreditar con la base/port por sí solos.
+El sketch registra Cebo por defecto. El [acta física](evidence/2026-11-29-pruebas-integracion.md) documenta HTTP, Telnet y reconexión MQTT.
 
 1. Sincronizar la hora mediante BLE y esperar el resultado aplicado.
 2. En Conectividad del dispositivo, introducir SSID de 2.4 GHz, contraseña, URI `mqtt://HOST_REAL:1883`, sin cuenta ni CA.
 3. Enviar configuración protegida y esperar `applied`.
 4. Seleccionar Cebo. Esperar Wi-Fi y MQTT conectados.
-5. Configurar en la app `ws://HOST_REAL:9001/mqtt`, el mismo ID de nodo sin usuario/contraseña o rol. Android ya permite WS con la configuración del APK.
-6. Esperar un estado vivo y comprobar eventos y revisión.
-7. Para probar órdenes MQTT, desconectar BLE en la app, consultar estado sin cuenta MQTT. Comprobar el ack aplicado.
-8. Reconectar BLE autorizado antes de pedir Escudo. Al aplicar Escudo, STA/MQTT deben detenerse y el estado debe poder reconciliarse por BLE.
+5. Para observar MQTT desde el broker, ejecutar `docker compose -f broker/compose.yaml exec mosquitto mosquitto_sub -t "sentinel/v2/nodes/#" -v` en el PC. Generar una interacción en el señuelo propio y verificar el nodo y el evento recibido.
+6. Desde Android, volver a Escudo mediante BLE y comprobar el estado confirmado.
 
 `HOST_REAL` es la IP LAN del PC. En una placa o teléfono, `localhost` designa ese dispositivo.
 
@@ -148,4 +146,4 @@ Para WS local, iniciar el broker anónimo y reenviar el puerto de la máquina Wi
 & $SentinelAdb -s emulator-5554 reverse tcp:9001 tcp:9001
 ```
 
-Sin certificados/cuentas: utilizar ws://localhost:9001/mqtt con reenvío ADB y el ID del nodo; comprobar Canal conectado. El reenvío no prueba acceso LAN físico, que se verifica por separado. El estado debe venir del dispositivo real disponible, no de un fixture.
+Sin certificados/cuentas: utilizar ws://localhost:9001/mqtt con reenvío ADB y el ID del nodo; usar un cliente de integración WS. El APK normal controla por BLE. El reenvío no prueba acceso LAN físico, que se verifica por separado. El estado debe venir del dispositivo real disponible, no de un fixture.

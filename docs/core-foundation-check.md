@@ -1,8 +1,8 @@
 # Comprobación de sentinel-core-foundation
 
-> Registro histórico de su entrega. Para instalación y alcance actual consultar [acuerdos vigentes](mvp-policy.md). TLS, cuentas/ACL o dependencias anteriores aquí descritas no se reinstalan para el MVP actual; se conservan las evidencias y pendientes originales.
+> Registro histórico de la primera entrega. Los resultados de la integración posterior están en el [acta de pruebas físicas](evidence/2026-11-29-pruebas-integracion.md). Para instalación y alcance actual consultar [acuerdos vigentes](mvp-policy.md). TLS, cuentas/ACL o dependencias anteriores aquí descritas no se reinstalan para el MVP actual; se conservan las evidencias y pendientes originales.
 
-**Registro histórico de la base:** TLS/WSS, confianza CA y ACL solo v1 de las ejecuciones anteriores fueron sustituidos por MQTT/TCP1883 y WS9001 con ACL v1/v2 el 2026-11-17. Consultar la [verificación vigente](../openspec/changes/sentinel-mqtt-mvp-lan/verification.md) y la [guía de pruebas actual](core-foundation-test-guide.md). No usar estos resultados antiguos como instrucciones de configuración.
+**Registro histórico de la base:** TLS/WSS, confianza CA y ACL solo v1 de las ejecuciones anteriores fueron sustituidos por MQTT/TCP1883 y WS9001 anónimos para v1/v2 el 2026-11-17. Consultar la [verificación vigente](../openspec/changes/sentinel-mqtt-mvp-lan/verification.md) y la [guía de pruebas actual](core-foundation-test-guide.md). No usar estos resultados antiguos como instrucciones de configuración.
 
 
 **Aviso de vigencia:** este informe conserva resultados, autorizaciones y pendientes históricos. La [política aprobada posterior](persistence-policy.md) sustituye RAM-only y continuidad USB: NVS explícita para configuración autorizada, conservación en reinicio/corte normal y reinstalación USB con reinicialización permitida sin migración. Sus builds/logs no acreditan la nueva tabla ni cierran pendientes físicos.
