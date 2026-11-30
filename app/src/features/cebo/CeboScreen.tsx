@@ -1,3 +1,4 @@
+import MqttConnection from './MqttConnection';
 import {useEffect,useState,type FormEvent} from 'react';
 import {useStore} from 'zustand';
 import {Clipboard} from '@capacitor/clipboard';
@@ -89,6 +90,7 @@ export default function CeboScreen({onProvision}:{onProvision:(opener:HTMLButton
  },[automaticWait,state.deviceId,boot]);
  return <div className="san-screen" aria-label="Cebo de red local">
   {banner}
+  <MqttConnection/>
   {!mod&&<section className="card"><h2>Cebo de red local</h2>
    <p className="muted">{live?'Selecciona Cebo para preparar los servicios del nodo.':'Conecta por Bluetooth en General para controlar Cebo.'}</p>
    <button onClick={event=>onProvision(event.currentTarget)}>Preparar Cebo</button>

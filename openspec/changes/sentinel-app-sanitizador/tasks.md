@@ -18,3 +18,7 @@ Responsable único de todas las casillas: **Persona 4**. Estado inicial: todo pe
 
 - El coordinador actualiza el seguimiento OpenSpec con evidencia del autor; sus compañeros no necesitan ejecutar el CLI.
 - Integrar por PR revisado por otro integrante. Commit, push, merge y archivado requieren la autorización correspondiente; esta propuesta no la otorga.
+
+## Incremento de configuración del APK
+
+Se añadieron formularios AP/DoH, validaciones locales, limpieza de clave y confirmación correlacionada. El seguimiento 1.1/1.4 y 2.1/2.2 permanece abierto hasta validar Android y hardware del incremento. Ver [guía del módulo](../../../docs/modules/app-sanitizador.md).
