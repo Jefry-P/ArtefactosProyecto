@@ -7,7 +7,7 @@ P3 persistirá configuración aceptada de Cebo e historial sanitizado mediante r
 **Responsable único:** Persona 3 — firmware Cebo y servidor de notificaciones. **Estado:** documentado, pendiente de revisión e implementación. **Rama prevista:** `feat/sentinel-cebo-eventos-historial`. El nombre de persona se sustituye por el del integrante al repartir; tú eres Persona 1.
 
 
-**Flujo vigente de firmware (2026-11-17):** [Arduino IDE Windows con core oficial ESP32 3.3.12](../firmware.md), sketch único `firmware/SentinelNode/SentinelNode.ino`. El firmware completo tiene build oficial Windows PASS con las dos bibliotecas y configuración local documentadas; el SDK propio queda como antecedente. Las fuentes de módulos están bajo `SentinelNode/src/`; la [API/factories y propiedad de recursos](../development.md#api-de-módulos-de-firmware-persona-1-2-y-3) se conservan. Los artefactos archivados documentan el entorno anterior; sus resultados físicos pendientes no se completan con el port. Sanitizador/Cebo continúan sin servicios implementados y sus flags permanecen en 0 hasta sus entregas reales.
+**Firmware integrado:** el [sketch Arduino](../../firmware/SentinelNode/SentinelNode.ino) registra los tres módulos por defecto. Consultar la [guía de compilación](../firmware.md) y la [evidencia por módulo](../../firmware/EVIDENCE.md).
 
 ## Qué debes entregar
 

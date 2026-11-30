@@ -53,7 +53,7 @@ Si falta la partición Sentinel, revisa la versión del core y repite el segundo
 
 Con la placa desconectada, conecta el **botón externo entre GPIO4 y GND**. No es el botón BOOT. Si tienes OLED SSD1306 **128×32**, conecta VCC a 3V3, GND a GND, SDA a GPIO8 y SCL a GPIO9.
 
-**Si todavía no tienes OLED:** en `firmware\SentinelNode\SentinelConfig.h`, cambia únicamente `#define SENTINEL_SERIAL_TEST_DISPLAY 0` a `#define SENTINEL_SERIAL_TEST_DISPLAY 1`. El estado y el código BLE temporal saldrán por serie; el botón sigue siendo necesario. Conserva los flags Cebo/Sanitizador en `0` hasta integrar sus implementaciones.
+**Si todavía no tienes OLED:** en `firmware\SentinelNode\SentinelConfig.h`, cambia únicamente `#define SENTINEL_SERIAL_TEST_DISPLAY 0` a `#define SENTINEL_SERIAL_TEST_DISPLAY 1`. El estado y el código BLE temporal saldrán por serie; el botón sigue siendo necesario. Conserva los tres módulos habilitados como vienen en el sketch.
 
 1. Conecta la ESP32 por el conector **USB-UART**, selecciona su COM y pulsa **Verificar**.
 2. Para la **primera carga con esta tabla**, selecciona **Erase All Flash Before Sketch Upload → Enabled** y pulsa **Subir**. Esto borra los datos anteriores; tendrás que emparejar de nuevo. Después vuelve a **Disabled**. Las actualizaciones USB pueden reinicializar datos; los reinicios/cortes normales deben conservarlos.
@@ -77,7 +77,7 @@ Con `ipconfig`, identifica la IPv4 del PC en la red que comparte con el teléfon
 | Cliente | Dirección de ejemplo; sustituye la IP |
 | --- | --- |
 | Firmware, cuando use MQTT | `mqtt://192.168.1.10:1883` |
-| App | `ws://192.168.1.10:9001/mqtt` |
+| Cliente WebSocket de integración | `ws://192.168.1.10:9001/mqtt` |
 
 Desde el teléfono, `localhost` no es tu PC. Si no conecta, revisa que la red permita comunicación entre clientes y que el firewall local permita 1883/9001. No abras puertos del router. **Escudo funciona por BLE y no necesita MQTT.**
 
@@ -91,7 +91,7 @@ npm run build
 npm run dev
 ```
 
-Abre la URL que imprime Vite. Para MQTT introduce endpoint WS e ID del nodo, sin cuenta. La web permite revisar la UI y MQTT; **el BLE de este proyecto se prueba desde Android**.
+Abre la URL que imprime Vite para revisar la interfaz. El control BLE requiere Android. El transporte WebSocket se ejercita con las pruebas de integración; el APK no ofrece un selector de broker WS.
 
 ## 6. Generar e instalar la app Android
 
@@ -115,4 +115,4 @@ Copia `app\android\app\build\outputs\apk\debug\app-debug.apk` al teléfono, inst
 2. Pulsa **Buscar y conectar BLE** e introduce las seis cifras de OLED o `[P1 PAIR CODE]` del monitor serie cuando Android las solicite.
 3. Comprueba estado **Reposo (Idle)**, abre **Escudo Pasivo**, pulsa **Activar Escudo** y usa sus botones para escanear redes propias de 2.4 GHz, elegir un objetivo e iniciar/detener captura. Revisa ACK y estado confirmado.
 
-Esto permite comenzar las pruebas de la base/Escudo. Cebo, Sanitizador, pantallas finales y push siguen en los [encargos del equipo](encargos/README.md); no aparecerán operativos solo por levantar Docker y la app. Para el recorrido completo y registrar pendientes físicos sigue la [guía de pruebas P1](guia-pruebas-persona-1.md).
+Para configurar el Cebo puedes usar la URI MQTT de la LAN o ejecutar el [anunciante de descubrimiento](../broker/README.md) en la interfaz física del PC. Consulta los [resultados y límites de los tres módulos](../firmware/EVIDENCE.md) y la [guía de pruebas P1](guia-pruebas-persona-1.md).

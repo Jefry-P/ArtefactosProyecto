@@ -7,7 +7,7 @@ Este documento resume las últimas decisiones confirmadas por el usuario. Se apl
 | Componente | Acuerdo vigente |
 | --- | --- |
 | MQTT ESP32 | MQTT5/TCP, mqtt://IP-DEL-PC:1883, wolfMQTT 2.2.0 y NetworkClient oficial. Sin TLS, usuario, contraseña MQTT, roles ni ACL. |
-| Broker/app/notificaciones | Mosquitto Docker, TCP1883 y WS9001 anónimos; ws://IP-DEL-PC:9001/mqtt desde Android. Sin generación de cuentas/CA, selector operador/observador ni rol notify. |
+| Broker/app/notificaciones | Mosquitto Docker, TCP1883 y WS9001 anónimos; ws://IP-DEL-PC:9001/mqtt para clientes WS de integración. Sin generación de cuentas/CA, selector operador/observador ni rol notify. |
 | Configuración del nodo | configure_connectivity v1/v2 recibe únicamente ssid, wifi_password y mqtt_uri. NVS versión3; formatos anteriores se rechazan y requieren reaprovisionamiento BLE o carga USB limpia permitida. No borrar NVS automáticamente. |
 | BLE | Ventana física 120 s, botón 3 s, SC/MITM/cifrado y bonds persistentes de hasta tres teléfonos. Conservar permisos Android necesarios. |
 | Pruebas sin OLED | Opción SENTINEL_SERIAL_TEST_DISPLAY=1, UART0/115200/USB CDC On Boot Disabled. Por defecto0. Estado y código BLE temporal local, sin fingir OLED presente. Botón obligatorio; no guardar passkey en evidencia. |
@@ -33,8 +33,8 @@ Las fichas conservan un responsable y sus números de tarea. Las tareas retirada
 
 - P1 conserva la tarea física4.3 de pairing/estado/ACK/estabilidad básica desde Android. La imagen intermedia que mostró código no acredita la corrección final.
 - OLED física y alertas recientes no se aprueban por usar monitor serie.
-- Cebo, Sanitizador, UX final y entrega push con app cerrada siguen en sus specs. El diagnóstico P1 no completa esas pantallas.
-- NAT/DoH, coexistencia Wi-Fi/BLE, cortes normales y ensayos RF autorizados necesitan su evidencia real; no se simulan como éxitos físicos.
+- Los servicios del Cebo y del Sanitizador ya están integrados. Consultar el [estado de entrega](../README.md#estado-actual) para controles Android y alertas externas.
+- El [acta del 29 de noviembre](evidence/2026-11-29-pruebas-integracion.md) registra navegación, filtrado, persistencia de una regla, captura pasiva y conectividad. Identifica los casos que requieren un ensayo físico adicional.
 - Cada autor compila, hace una comprobación funcional breve y entrega evidencia. No se exigen benchmarks ni campañas extensas previas.
 
 ## Lecturas y uso diario

@@ -1,50 +1,31 @@
-# Evidencia de firmware: sentinel-core-foundation
+# Evidencia del firmware Sentinel Node
 
-> Registro histórico de su entrega. Para instalación y alcance actual consultar [acuerdos vigentes](../docs/mvp-policy.md). TLS, cuentas/ACL o dependencias anteriores aquí descritas no se reinstalan para el MVP actual; se conservan las evidencias y pendientes originales.
+## Integración del 29 de noviembre de 2026
 
-**Evidencia histórica:** las pruebas TLS/WSS de este documento corresponden a la configuración anterior. El MVP actual usa MQTT/TCP1883 y WS9001 sin certificados; ver [verificación vigente](../openspec/changes/sentinel-mqtt-mvp-lan/verification.md).
+El sketch Arduino para ESP32-S3 N16R8 registra los tres módulos y arranca en Reposo. La configuración de referencia utiliza el core oficial 3.3.12, wolfMQTT 2.2.0 y Mosquitto anónimo en una LAN autorizada. El Escudo utiliza BLE. El Sanitizador usa BLE para control y TLS para HTTPS y DoH. El Cebo publica por MQTT. [Configuración del sketch](SentinelNode/SentinelConfig.h) · [Instalación](../docs/firmware.md)
 
-
-Ámbito exclusivo: `firmware/`, `docs/firmware.md`, `docs/connectivity.md`, grupos3/4/6. Rama `feat/sentinel-core-foundation`; sin commits, push, merge, cambio de rama ni edición de contracts/specs. El wire se alineó con contracts/README.md y schemas v1 finales.
-
-## Implementación
-
-- `platformio.ini`, CMake, requirements, sdkconfig defaults/efectivo y particiones: PlatformIO6.2.0, espressif32@6.13.0, ESP-IDF5.5.3, flash16 MiB y PSRAM octal8 MiB; NVS independiente event_log256 KiB.
-- `components/sentinel/core.cpp`, `digest.cpp`, `wire.cpp`: parser cJSON estricto/acotado con UTF8/NUL/claves/tipos/calendario/URI, gate de boot/vigencia/revisión, SHA256 canónico, resultados32 y admisión de duplicados pendientes/cola8; perfiles excluyentes y ring64×2048.
-- `runtime.cpp`: identidad NVS, boot nuevo, supervisor FreeRTOS único, commits NVS sin erase automático, memoria detectada, comandos reales, eventos y replay/paginación; estado/capacidades honestos y reconciliación last_command_id/revisión.
-- `peripherals.cpp` y Kconfig: driver esp_lcd SSD1306/I2C, GPIO8/9/4 por defecto, debounce50 ms, corto al liberar, largo3 s/ventana120 s sin doble acción; fallo OLED impide pairing nuevo.
-- `ble.cpp`: NimBLE real, SC-only/MITM/cifrado128/bonding4, ventana física/passkey OLED, GATT/CCCD protegidos, metadata larga coherente, framing LE8/2048/timeout10 s, indications confirmadas y limpieza de sesión.
-- `network.cpp`: esp_netif/esp_wifi STA solo Cebo, NVS Wi-Fi deshabilitado y almacenamiento RAM, credenciales RAM, esp-mqtt5 con CA/hostname/fecha obligatorios, Clean Start/expiry0, backoff1…30 s, topics/QoS/retain, LWT offline también al parar, estado inmediato/periódico5 s y replay del ring sin borrar por PUBACK.
-
-No hay captura, detectores, honeypot, notificaciones externas, AP/NAT ni servicios ficticiamente terminados. Secretos solo en buffers RAM privados, borrados al procesar/reconfigurar; las salidas/cache/NVS de eventos no contienen argumentos de provisión.
-
-## Comandos y resultados
-
-Ejecutados desde la raíz del repositorio, con Node24 en PATH cuando corresponde:
-
-| Comando | Resultado |
+| Módulo | Resultado observado en hardware |
 | --- | --- |
-| `pio run -d firmware -e sentinel_s3` | SUCCESS, 116.29 s, sin errores/warnings; RAM77368/327680 bytes e imagen1183525/4194304 bytes. Configuración y fuente finales incluidos. |
-| `python3 firmware/test/run_host.py` | PASS: comandos, gate/cache/digest, pendientes/cola llena, botón, framing, exclusión/fallos y ring reducido/recuperación/sobrescritura/gap. |
-| `SENTINEL_SANITIZE=1 python3 firmware/test/run_host.py` | PASS con AddressSanitizer y UBSan. |
-| `python3 firmware/test/check_contracts.py` | PASS: serializador C++ → codec AJV compartido; fixtures de command compartidos → parser cJSON. |
-| `python3 firmware/test/check_config.py` | PASS: configuración generada efectiva, seguridad TLS/BLE, pines y particiones dentro de16 MiB; no es detección física. |
-| `pio run --help`, `pio device monitor --help` | Sintaxis de build/upload/monitor documentada verificada. |
-| Comprobación de enlaces locales de las dos guías | PASS. |
-| Búsqueda de `/dev/ttyUSB*` y `/dev/ttyACM*` | Sin dispositivos. No se grabó ni monitorizó una placa. |
+| Escudo | Se seleccionó una red propia y se inició la captura por BLE. En esa sesión se contaron 4515 Beacon y seis Disassociation. El registro distingue esta observación de las pruebas de cada detector. |
+| Sanitizador | Un cliente navegó por la pasarela. Se comprobó el bloqueo por regla DNS, la persistencia de una regla después de un corte y la invalidación de la auditoría al perder la red externa. Tras recuperar el enlace se repitió la auditoría. |
+| Cebo | Respondieron HTTP y Telnet. HTTP continuó durante la caída del broker y el nodo recuperó MQTT al restaurarlo. BLE permaneció conectado durante ese ensayo. |
 
-La primera instalación descargó herramientas oficiales en `/home/jefry/.platformio`, sin incorporarlas al repositorio. Se corrigieron diferencias reales de API IDF5.5.3 (lwIP IPv6, campo privado mbedTLS, inicialización store NimBLE y UTC sin timegm) y se activó explícitamente MBEDTLS_HAVE_TIME_DATE, ausente en el default. Los guardas de compilación rechazan SC/legacy/debug keys o TLS sin verificación de fecha/servidor.
+El [acta de la prueba física](../docs/evidence/2026-11-29-pruebas-integracion.md) identifica teléfonos, condiciones y observaciones. La revisión de la app ensayada fue `3146d8c`. El acta identifica el firmware por su contexto de integración y carece del hash del binario grabado. Quedan por aislar la entrega al teléfono exclusivamente por MQTT, el fallo específico del resolvedor DoH y la incidencia de descubrimiento BLE del S10. Las pruebas de alertas Android documentan recepción local con el proceso disponible.
 
-## Tareas y límites
+## Comprobaciones de software
 
-Comprobables sin placa: **3.1, 3.4, 3.5, 4.2, 4.3, 4.4**. Las casillas se actualizan individualmente bajo `/tmp/sentinel-core-tasks.lock` con fcntl.flock, verificando descripción exacta y reejecutando OpenSpec después de cada cambio.
+En la revisión de entrega de `caaafbb` se compiló el sketch con los tres módulos habilitados. El enlazador informó 1 607 366 bytes de programa y 117 308 bytes de variables globales. Para repetir las pruebas de lógica y contratos desde la raíz, instalar las dependencias con Node 24 y `npm ci` y ejecutar:
 
-Implementadas con verificación física pendiente: **3.2, 3.3, 3.6, 3.7, 4.1, 6.1, 6.2, 6.3, 6.4, 6.5, 6.6, 6.7, 6.8**. Los motivos y pasos concretos están por ID en [docs/firmware.md](../docs/firmware.md); el recorrido seguro está en [docs/connectivity.md](../docs/connectivity.md). No se buscaron teléfonos ni emuladores ni se ejecutó adb, por indicación del usuario; no se afirma pairing ni intercambio Android como probado.
+```sh
+node firmware/test/run_host.mjs
+node firmware/test/escudo/run_host.mjs
+node firmware/test/sanitizador/run_host.mjs
+node firmware/test/cebo/run_host.mjs
+npm run test:firmware
+```
 
-NVS real, driver OLED, Wi-Fi, NimBLE y MQTT están conectados al supervisor y compilados. Los dobles de recursos/almacenamiento existen únicamente en tests de fallos host y no son implementaciones de producto. Falta probar memoria física, consola/controles, nivel BLE negociado, NVS después de reboot y conexión TLS/órdenes/replay/cambios de perfil desde el ESP32.
+Las suites host ejercitan lógica, transiciones y contratos. Para calificar radio, clientes reales y cortes de alimentación, usar las observaciones del acta y registrar por separado cada nuevo ensayo.
 
-## API para integración
+## Registro de la primera entrega
 
-`include/sentinel.h`: composición `start`, envío acotado `submit(Channel,json,n,authorized,retained,session)`, solicitudes `post`, metadata protegida y adaptador BLE. Los callbacks de producción generan la autorización a partir del enlace/ACL, no de un parámetro recibido en JSON. `include/core.h`: tipos, CommandGate, PendingCommands, Runtime/Resources, Frame, Button y Journal/Store; `network.h`: gestor real de recursos. `wire.h` es el serializador público compartido por la ejecución y las comprobaciones host.
-
-App/broker deben usar IDs/boot/revisión reales de metadata/state, UUIDs D-05, reloj y configuración solo por BLE protegido y una cuenta/CA/SAN LAN preparada para el device_id físico. Los endpoints localhost del laboratorio host no funcionan desde la placa. Reconciliar la salida de Cebo por BLE mediante revisión/last_command_id; no interpretar PUBACK o accepted como applied.
+La [evidencia original de sentinel-core-foundation](EVIDENCE-foundation.md) conserva los comandos PlatformIO, las pruebas TLS MQTT y los límites que correspondían a aquella versión.

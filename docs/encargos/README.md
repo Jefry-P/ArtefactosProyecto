@@ -2,6 +2,8 @@
 
 **Referencia de trabajo: `develop`.** Este índice y las fichas reflejan el alcance aprobado al **17 de noviembre de 2026**. Cada encargo tiene un único autor, una rama y sus documentos OpenSpec enlazados. Los compañeros pueden seguir los Markdown sin instalar OpenSpec; Jefry mantiene el seguimiento oficial.
 
+Para comprobar qué se integró y qué se ensayó en placa, consultar la [evidencia por módulo](../../firmware/EVIDENCE.md).
+
 Antes de comenzar, leer [acuerdos vigentes del MVP](../mvp-policy.md), [guía común](guia-equipo.md) y la guía personal de abajo. MQTT usa TCP1883/WS9001 anónimos por IP en la LAN del equipo. No hay gestión de cuentas, roles, ACL ni certificados MQTT. Se conservan BLE protegido, permisos Android y HTTPS/DoH; las claves propias de integraciones se configuran fuera de Git.
 
 Para preparar el equipo, seguir el [mini setup de Windows con Arduino IDE](../mini-setup.md).
