@@ -13,6 +13,6 @@ export default function SystemAlertsControl(){
     ?<p>Permiso denegado. La app sigue funcionando y las alertas se ven en el panel. Para activarlas, habilita las notificaciones de Sentinel en los ajustes de Android.</p>
     :<><p>Las alertas solo se ven dentro de la app. Puedes permitir que además aparezcan en la barra del sistema.</p><div className="card-actions"><button className="subtle" onClick={()=>void systemAlerts.enable()}>Permitir notificaciones</button></div></>}
   {error&&<p className="notice" role="status">{error}</p>}
-  <p className="muted">Son notificaciones locales: solo salen mientras la app está abierta o recién salió. Android puede suspender o cerrar la conexión en segundo plano, y entonces no llegan avisos. No sustituyen al push con la app cerrada, que está pendiente.</p>
+  <p className="muted">Son notificaciones locales: solo salen mientras la app está abierta o recién salió. Android puede suspender o cerrar la conexión en segundo plano, y entonces no llegan avisos. Para recibir con la app cerrada, configura el registro en «Push con la app cerrada».</p>
  </section>;
 }

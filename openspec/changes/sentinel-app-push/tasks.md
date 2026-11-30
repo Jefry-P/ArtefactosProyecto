@@ -1,6 +1,6 @@
 # Tasks
 
-Responsable único de todas las casillas: **Persona 4**. Estado inicial: todo pendiente; propuesta lista para revisión, sin implementación.
+Responsable único de todas las casillas: **Persona 4**. Implementación inicial preparada; las casillas permanecen pendientes hasta completar su verificación, incluida la comprobación Android real.
 
 ## 1. Integración Android
 
@@ -18,3 +18,10 @@ Responsable único de todas las casillas: **Persona 4**. Estado inicial: todo pe
 
 - El coordinador actualiza el seguimiento OpenSpec con evidencia del autor; sus compañeros no necesitan ejecutar el CLI.
 - Integrar por PR revisado por otro integrante. Commit, push, merge y archivado requieren la autorización correspondiente; esta propuesta no la otorga.
+
+## Avance de implementación
+
+- Plugin oficial Capacitor 8 fijado a 8.1.3; registro HTTPS, renovación por cambio de token y baja por instalación. Credencial solo en memoria durante la sesión.
+- Referencia push validada; apertura de Cebo y recuperación del historial por canales existentes, sin inventar detalles.
+- Laboratorio HTTPS con CA propia confiada únicamente en compilación debug y receptor webhook local.
+- Pruebas de API y compilación web verificadas; compilación Android, permiso denegado real y recepción/tap con app cerrada permanecen pendientes.

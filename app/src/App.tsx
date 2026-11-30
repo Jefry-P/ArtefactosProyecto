@@ -1,3 +1,4 @@
+import PushControl from './features/notifications/PushControl';
 import EscudoScreen,{escudoSession} from './features/escudo/EscudoScreen';
 import SanitizadorScreen,{sanitizadorSession} from './features/sanitizador/SanitizadorScreen';
 import CeboScreen from './features/cebo/CeboScreen';
@@ -79,6 +80,7 @@ export default function App(){
   <main>
    <AlertsPanel onOpenCebo={openCebo}/>
    <SystemAlertsControl/>
+   <PushControl onOpenCebo={openCebo}/>
    <div className="intro"><div><p className="eyebrow">LABORATORIO / CONTROL LOCAL</p><h1>Estado del nodo</h1><p>Conecta un nodo autorizado para consultar su estado y controlar sus perfiles de recursos.</p></div><button className="subtle" disabled={!connected||!!busy} aria-busy={busy==='disconnect'} onClick={()=>void run('disconnect',disconnectAll)}>Desconectar sesión</button></div>
    {demoMode&&<div className="notice" role="status"><strong>Modo demostración.</strong> Esta compilación usa un nodo simulado dentro de la app. Ningún dato proviene de un ESP32 real.</div>}
    {state.error&&<div className="error-banner" role="alert"><div><strong>No se completó la operación</strong><p>{state.error}</p></div><button className="subtle" onClick={()=>state.setError(null)} aria-label="Cerrar error">×</button></div>}
